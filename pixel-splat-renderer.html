@@ -1,0 +1,1070 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Pixel Art 3D Gaussian Splat Renderer</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .pixel-canvas {
+      image-rendering: -moz-crisp-edges;
+      image-rendering: -webkit-crisp-edges;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+    input[type="range"] {
+      height: 4px;
+      border-radius: 2px;
+    }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0 select-none">
+  <div class="py-1.5 space-y-2">
+    <!-- Top Control Bar -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[var(--card-border)] text-xs">
+      <div class="flex items-center gap-1.5">
+        <span class="font-semibold tracking-tight text-[var(--foreground)]">3DGS × Pixel Art</span>
+        <span class="text-[var(--muted-foreground)]">|</span>
+        <select id="sceneSelect" class="bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] rounded px-1.5 py-0.5 text-xs focus:outline-none">
+          <option value="shrine">Scene: Astral Sakura Island</option>
+          <option value="leviathan">Scene: Chrono-Jelly Leviathan</option>
+          <option value="vial">Scene: Alchemist's Galaxy Vial</option>
+        </select>
+        <select id="modeSelect" class="bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] rounded px-1.5 py-0.5 text-xs focus:outline-none">
+          <option value="dither">Mode: Bayer Dithered Splats</option>
+          <option value="cel">Mode: Cel-Stepped Iso-Splats</option>
+          <option value="ellipsoid">Mode: 2D Covariance Ellipses (Σ₂D)</option>
+          <option value="depth">Mode: Splat Density & Depth</option>
+        </select>
+        <select id="paletteSelect" class="bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] rounded px-1.5 py-0.5 text-xs focus:outline-none">
+          <option value="arcane">Palette: Arcane Fantasy (16c)</option>
+          <option value="cyber">Palette: Synthwave Outrun (16c)</option>
+          <option value="gb">Palette: DMG-01 Pocket (4c)</option>
+          <option value="true">Palette: Unquantized SH</option>
+        </select>
+      </div>
+      <div class="flex items-center gap-2 font-mono text-xs text-[var(--muted-foreground)]">
+        <span id="splatCountBadge">0 splats</span>
+        <span>·</span>
+        <span id="fpsBadge" class="tabular-nums">60 FPS</span>
+      </div>
+    </div>
+
+    <!-- Main Interactive Stage + Side Telemetry -->
+    <div class="grid grid-cols-12 gap-2.5 items-stretch">
+      <!-- Viewport Canvas -->
+      <div class="col-span-8 relative rounded border border-[var(--card-border)] bg-[var(--card)] overflow-hidden flex items-center justify-center" style="height: 318px;">
+        <canvas id="viewCanvas" class="pixel-canvas w-full h-full cursor-grab active:cursor-grabbing"></canvas>
+        <!-- Overlay HUD -->
+        <div class="absolute top-2 left-2 pointer-events-none flex flex-col gap-0.5 text-xs font-mono bg-black/55 text-white px-2 py-1 rounded backdrop-blur-sm">
+          <div id="hudEquation">Σ₂D = J·W·Σ₃D·Wᵀ·Jᵀ | Bayer 4×4</div>
+          <div class="text-[11px] opacity-80">Drag: Orbit · Scroll: Zoom · Click: Pulse Wave</div>
+        </div>
+        <div class="absolute bottom-2 right-2 flex items-center gap-1">
+          <button id="btnSpin" class="px-2 py-0.5 rounded text-xs font-mono bg-black/65 text-white border border-white/20 hover:bg-black/80">
+            Auto-Orbit: ON
+          </button>
+          <button id="btnPulse" class="px-2 py-0.5 rounded text-xs font-mono bg-black/65 text-white border border-white/20 hover:bg-black/80">
+            Shockwave
+          </button>
+        </div>
+      </div>
+
+      <!-- Right Parameter Panel -->
+      <div class="col-span-4 flex flex-col justify-between rounded border border-[var(--card-border)] bg-[var(--card)] p-2.5 text-xs" style="height: 318px;">
+        <div class="space-y-2.5">
+          <div class="font-semibold text-[var(--foreground)] border-b border-[var(--card-border)] pb-1 flex items-center justify-between">
+            <span>Rasterizer Controls</span>
+            <span id="resReadout" class="font-mono text-[var(--muted-foreground)]">112×80 px</span>
+          </div>
+
+          <label class="block space-y-1">
+            <div class="flex justify-between text-[var(--muted-foreground)]">
+              <span>Pixel Grid Resolution</span>
+              <span id="valRes" class="font-mono text-[var(--foreground)]">112p</span>
+            </div>
+            <input id="sliderRes" type="range" min="64" max="176" step="16" value="112" class="w-full accent-[var(--primary)]" />
+          </label>
+
+          <label class="block space-y-1">
+            <div class="flex justify-between text-[var(--muted-foreground)]">
+              <span>Gaussian Scale (σ multiplier)</span>
+              <span id="valScale" class="font-mono text-[var(--foreground)]">1.00×</span>
+            </div>
+            <input id="sliderScale" type="range" min="0.4" max="2.2" step="0.05" value="1.0" class="w-full accent-[var(--primary)]" />
+          </label>
+
+          <label class="block space-y-1">
+            <div class="flex justify-between text-[var(--muted-foreground)]">
+              <span>Bayer Dither Stipple</span>
+              <span id="valDither" class="font-mono text-[var(--foreground)]">0.55</span>
+            </div>
+            <input id="sliderDither" type="range" min="0.0" max="1.0" step="0.05" value="0.55" class="w-full accent-[var(--primary)]" />
+          </label>
+
+          <label class="block space-y-1">
+            <div class="flex justify-between text-[var(--muted-foreground)]">
+              <span>SH Specular Iridescence</span>
+              <span id="valSH" class="font-mono text-[var(--foreground)]">1.20</span>
+            </div>
+            <input id="sliderSH" type="range" min="0.0" max="2.5" step="0.1" value="1.2" class="w-full accent-[var(--primary)]" />
+          </label>
+
+          <label class="flex items-center justify-between pt-0.5 cursor-pointer">
+            <span class="text-[var(--muted-foreground)]">Pixel Silhouette Outline</span>
+            <input id="chkOutline" type="checkbox" checked class="accent-[var(--primary)]" />
+          </label>
+        </div>
+
+        <!-- Live Splat Kernel Inspector Preview -->
+        <div class="pt-2 border-t border-[var(--card-border)] flex items-center gap-2.5">
+          <canvas id="kernelCanvas" width="44" height="44" class="pixel-canvas rounded border border-[var(--border)] bg-black shrink-0" style="width:44px;height:44px;"></canvas>
+          <div class="text-[11px] leading-tight text-[var(--muted-foreground)]">
+            <div class="font-medium text-[var(--foreground)]">Live Splat Kernel</div>
+            <div>Anisotropic exp(-½ xᵀΣ₂D⁻¹x) quantized via 4×4 Bayer threshold.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ============================================================================
+    // PIXEL ART 3D GAUSSIAN SPLAT RENDERER
+    // Real-time 3D covariance projection + front-to-back transmittance + Bayer 4x4
+    // ============================================================================
+
+    const viewCanvas = document.getElementById('viewCanvas');
+    const ctx = viewCanvas.getContext('2d', { alpha: false });
+    const kernelCanvas = document.getElementById('kernelCanvas');
+    const kCtx = kernelCanvas.getContext('2d', { alpha: false });
+
+    // 4x4 Bayer Ordered Dithering Matrix normalized to [-0.5, 0.5]
+    const BAYER4 = new Float32Array([
+       0/16 - 0.5,  8/16 - 0.5,  2/16 - 0.5, 10/16 - 0.5,
+      12/16 - 0.5,  4/16 - 0.5, 14/16 - 0.5,  6/16 - 0.5,
+       3/16 - 0.5, 11/16 - 0.5,  1/16 - 0.5,  9/16 - 0.5,
+      15/16 - 0.5,  7/16 - 0.5, 13/16 - 0.5,  5/16 - 0.5
+    ]);
+
+    // Curated Pixel Art Palettes (RGB triplets)
+    const PALETTES = {
+      arcane: [
+        [13, 11, 24],   [29, 23, 50],   [48, 39, 82],   [78, 58, 117],
+        [122, 84, 151], [179, 114, 176],[232, 153, 193],[253, 214, 225],
+        [28, 56, 72],   [44, 102, 110], [74, 163, 148], [138, 219, 174],
+        [94, 52, 46],   [158, 84, 63],  [224, 138, 79], [250, 212, 117]
+      ],
+      cyber: [
+        [10, 8, 22],    [24, 14, 46],   [52, 20, 86],   [98, 24, 132],
+        [168, 32, 150], [238, 46, 156], [255, 110, 184],[255, 205, 235],
+        [12, 38, 74],   [18, 82, 138],  [24, 152, 204], [56, 228, 248],
+        [168, 255, 250],[120, 48, 90],  [245, 140, 56], [255, 230, 98]
+      ],
+      gb: [
+        [15, 31, 20],
+        [48, 86, 48],
+        [130, 168, 72],
+        [208, 232, 148]
+      ]
+    };
+
+    // State
+    let state = {
+      scene: 'shrine',
+      mode: 'dither',
+      palette: 'arcane',
+      gridW: 112,
+      gridH: 80,
+      scaleMult: 1.0,
+      ditherSpread: 0.55,
+      shStrength: 1.2,
+      outline: true,
+      autoSpin: true,
+      yaw: 0.55,
+      pitch: 0.32,
+      distance: 4.3,
+      time: 0,
+      shockwaveTime: -10
+    };
+
+    // Deterministic PRNG for procedural scenes
+    let seed = 1337;
+    function rand() {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    }
+    function randRange(a, b) { return a + (b - a) * rand(); }
+
+    // Quaternion from axis-angle
+    function axisAngleQuat(ax, ay, az, angle) {
+      const len = Math.hypot(ax, ay, az) || 1;
+      const s = Math.sin(angle * 0.5) / len;
+      return [Math.cos(angle * 0.5), ax * s, ay * s, az * s];
+    }
+
+    // 3D Covariance matrix (symmetric 6 floats: cxx, cxy, cxz, cyy, cyz, czz) from scale & quaternion
+    function computeCov3D(sx, sy, sz, q) {
+      const [w, x, y, z] = q;
+      const r00 = 1 - 2*(y*y + z*z), r01 = 2*(x*y - w*z),     r02 = 2*(x*z + w*y);
+      const r10 = 2*(x*y + w*z),     r11 = 1 - 2*(x*x + z*z), r12 = 2*(y*z - w*x);
+      const r20 = 2*(x*z - w*y),     r21 = 2*(y*z + w*x),     r22 = 1 - 2*(x*x + y*y);
+
+      const m00 = r00*sx, m01 = r01*sy, m02 = r02*sz;
+      const m10 = r10*sx, m11 = r11*sy, m12 = r12*sz;
+      const m20 = r20*sx, m21 = r21*sy, m22 = r22*sz;
+
+      return [
+        m00*m00 + m01*m01 + m02*m02,
+        m00*m10 + m01*m11 + m02*m12,
+        m00*m20 + m01*m21 + m02*m22,
+        m10*m10 + m11*m11 + m12*m12,
+        m10*m20 + m11*m21 + m12*m22,
+        m20*m20 + m21*m21 + m22*m22
+      ];
+    }
+
+    // Scene Splat Storage
+    let splats = [];
+
+    function addSplat(opts) {
+      const q = opts.quat || [1, 0, 0, 0];
+      const sx = opts.sx || 0.1, sy = opts.sy || 0.1, sz = opts.sz || 0.1;
+      splats.push({
+        x0: opts.x, y0: opts.y, z0: opts.z,
+        sx, sy, sz,
+        quat: q,
+        cov3D: computeCov3D(sx, sy, sz, q),
+        r: opts.r, g: opts.g, b: opts.b,
+        // 1st-order Spherical Harmonics directional tint (r,g,b per axis)
+        shX: opts.shX || [0.18, 0.08, -0.05],
+        shY: opts.shY || [0.15, 0.22, 0.12],
+        shZ: opts.shZ || [-0.08, 0.10, 0.25],
+        alpha: opts.alpha ?? 0.88,
+        animType: opts.animType || 0,
+        phase: opts.phase || rand() * Math.PI * 2,
+        emissive: opts.emissive || 0
+      });
+    }
+
+    function buildScene(name) {
+      splats = [];
+      seed = 42069;
+
+      if (name === 'shrine') {
+        // 1. Floating cliff island rock base (anisotropic basalt & moss splats)
+        for (let i = 0; i < 120; i++) {
+          const ang = rand() * Math.PI * 2;
+          const rad = Math.pow(rand(), 0.65) * 1.45;
+          const y = -0.35 - Math.pow(1 - (rad / 1.55), 1.3) * randRange(0.15, 0.95);
+          const x = Math.cos(ang) * rad;
+          const z = Math.sin(ang) * rad;
+          const isMoss = y > -0.46;
+          addSplat({
+            x, y, z,
+            sx: isMoss ? randRange(0.16, 0.28) : randRange(0.14, 0.24),
+            sy: isMoss ? 0.075 : randRange(0.12, 0.28),
+            sz: isMoss ? randRange(0.16, 0.28) : randRange(0.14, 0.24),
+            quat: axisAngleQuat(rand()-0.5, 1, rand()-0.5, rand()*3),
+            r: isMoss ? randRange(0.22, 0.42) : randRange(0.24, 0.36),
+            g: isMoss ? randRange(0.62, 0.82) : randRange(0.20, 0.32),
+            b: isMoss ? randRange(0.48, 0.62) : randRange(0.38, 0.52),
+            shY: isMoss ? [0.12, 0.32, 0.18] : [0.05, 0.05, 0.12],
+            alpha: 0.94
+          });
+        }
+
+        // 2. Crimson Torii Gate on the island
+        const pillarX = [-0.48, 0.48];
+        for (let px of pillarX) {
+          for (let h = 0; h < 9; h++) {
+            addSplat({
+              x: px, y: -0.25 + h * 0.12, z: -0.22,
+              sx: 0.065, sy: 0.11, sz: 0.065,
+              r: h < 2 ? 0.18 : 0.88,
+              g: h < 2 ? 0.15 : 0.22,
+              b: h < 2 ? 0.24 : 0.30,
+              alpha: 0.96
+            });
+          }
+        }
+        // Torii top crossbeams (Kasagi & Nuki)
+        for (let i = -7; i <= 7; i++) {
+          const t = i / 7;
+          const curve = t * t * 0.09;
+          addSplat({
+            x: t * 0.72, y: 0.82 + curve, z: -0.22,
+            sx: 0.12, sy: 0.055, sz: 0.075,
+            quat: axisAngleQuat(0, 0, 1, t * 0.18),
+            r: 0.94, g: 0.26, b: 0.34,
+            shY: [0.3, 0.15, 0.1],
+            alpha: 0.96
+          });
+          if (Math.abs(i) <= 5) {
+            addSplat({
+              x: t * 0.54, y: 0.58, z: -0.22,
+              sx: 0.10, sy: 0.045, sz: 0.055,
+              r: 0.85, g: 0.20, b: 0.28,
+              alpha: 0.95
+            });
+          }
+        }
+
+        // 3. Gnarled Bonsai Trunk + Anisotropic Sakura Canopy
+        for (let s = 0; s < 16; s++) {
+          const t = s / 15;
+          const tx = 0.25 + Math.sin(t * 2.7) * 0.22;
+          const ty = -0.28 + t * 0.95;
+          const tz = 0.25 + Math.cos(t * 2.2) * 0.16;
+          addSplat({
+            x: tx, y: ty, z: tz,
+            sx: 0.09 * (1 - t * 0.45), sy: 0.11, sz: 0.09 * (1 - t * 0.45),
+            quat: axisAngleQuat(0.3, 0.2, 1, t * 1.4),
+            r: 0.38, g: 0.24, b: 0.28,
+            alpha: 0.95
+          });
+        }
+        // Sakura Blossom Clouds (fluffy anisotropic petal splats)
+        const clusters = [
+          { x: 0.35, y: 0.78, z: 0.32, r: 0.48, n: 58 },
+          { x: -0.05, y: 0.95, z: 0.18, r: 0.42, n: 48 },
+          { x: 0.68, y: 0.62, z: 0.15, r: 0.36, n: 38 }
+        ];
+        for (let c of clusters) {
+          for (let i = 0; i < c.n; i++) {
+            const u = rand() * Math.PI * 2;
+            const v = Math.acos(2 * rand() - 1);
+            const rr = Math.pow(rand(), 0.5) * c.r;
+            const px = c.x + Math.sin(v) * Math.cos(u) * rr;
+            const py = c.y + Math.cos(v) * rr * 0.62;
+            const pz = c.z + Math.sin(v) * Math.sin(u) * rr;
+            const bright = (py - c.y + c.r) / (2 * c.r);
+            addSplat({
+              x: px, y: py, z: pz,
+              sx: randRange(0.13, 0.22),
+              sy: randRange(0.06, 0.11),
+              sz: randRange(0.11, 0.19),
+              quat: axisAngleQuat(rand()-0.5, rand()-0.5, rand()-0.5, rand()*3.14),
+              r: Math.min(1, 0.85 + bright * 0.18),
+              g: Math.min(1, 0.42 + bright * 0.38),
+              b: Math.min(1, 0.68 + bright * 0.26),
+              shX: [0.26, 0.12, 0.22],
+              shY: [0.22, 0.28, 0.24],
+              alpha: randRange(0.72, 0.92),
+              animType: 1
+            });
+          }
+        }
+
+        // 4. Drifting Sakura Petals & Orbiting Spirit Lantern Wisp
+        for (let i = 0; i < 36; i++) {
+          addSplat({
+            x: randRange(-1.3, 1.3),
+            y: randRange(-0.6, 1.1),
+            z: randRange(-1.3, 1.3),
+            sx: 0.085, sy: 0.035, sz: 0.055,
+            quat: axisAngleQuat(rand(), rand(), rand(), rand()*6),
+            r: 1.0, g: 0.72, b: 0.88,
+            alpha: 0.82,
+            animType: 2,
+            emissive: 0.35
+          });
+        }
+        // Spirit Wisp Core (animType 3 = orbits the shrine and illuminates nearby splats)
+        for (let i = 0; i < 8; i++) {
+          addSplat({
+            x: 0, y: 0.35, z: 0,
+            sx: 0.06 + i * 0.025, sy: 0.06 + i * 0.025, sz: 0.06 + i * 0.025,
+            r: 0.45, g: 0.98, b: 0.92,
+            alpha: 0.85 - i * 0.08,
+            animType: 3,
+            phase: i * 0.18,
+            emissive: 1.0
+          });
+        }
+
+      } else if (name === 'leviathan') {
+        // Chrono-Jelly Bioluminescent Bell + Anisotropic Tentacle Ribbons
+        for (let i = 0; i < 140; i++) {
+          const u = rand() * Math.PI * 2;
+          const v = rand() * Math.PI * 0.58;
+          const rad = 0.88 + Math.sin(u * 8) * 0.06;
+          const x = Math.sin(v) * Math.cos(u) * rad;
+          const y = 0.25 + Math.cos(v) * 0.72;
+          const z = Math.sin(v) * Math.sin(u) * rad;
+          const rim = Math.sin(v);
+          addSplat({
+            x, y, z,
+            sx: 0.18, sy: 0.08, sz: 0.14,
+            quat: axisAngleQuat(-Math.sin(u), 0, Math.cos(u), v),
+            r: 0.18 + rim * 0.75,
+            g: 0.85 - rim * 0.45,
+            b: 0.98,
+            shX: [0.45, -0.2, 0.35],
+            shZ: [-0.3, 0.45, 0.25],
+            alpha: 0.55 + rim * 0.35,
+            animType: 4,
+            phase: v * 2.0 + u,
+            emissive: rim > 0.82 ? 0.65 : 0.15
+          });
+        }
+        // Glowing Inner Neural Core
+        for (let i = 0; i < 35; i++) {
+          const u = rand() * Math.PI * 2;
+          const v = Math.acos(2 * rand() - 1);
+          const rr = rand() * 0.35;
+          addSplat({
+            x: Math.sin(v)*Math.cos(u)*rr,
+            y: 0.38 + Math.cos(v)*rr,
+            z: Math.sin(v)*Math.sin(u)*rr,
+            sx: 0.12, sy: 0.12, sz: 0.12,
+            r: 1.0, g: 0.38, b: 0.76,
+            alpha: 0.85,
+            animType: 4,
+            emissive: 0.85
+          });
+        }
+        // Flowing Ribbon Tentacles
+        const numTentacles = 8;
+        for (let t = 0; t < numTentacles; t++) {
+          const baseAng = (t / numTentacles) * Math.PI * 2;
+          for (let seg = 0; seg < 18; seg++) {
+            const s = seg / 17;
+            const r = 0.42 * (1 - s * 0.35);
+            const x = Math.cos(baseAng + s * 1.4) * r;
+            const y = 0.15 - s * 1.45;
+            const z = Math.sin(baseAng + s * 1.4) * r;
+            addSplat({
+              x, y, z,
+              sx: 0.055 * (1 - s * 0.4),
+              sy: 0.13,
+              sz: 0.055 * (1 - s * 0.4),
+              quat: axisAngleQuat(1, 0.3, 0.5, s * 1.8),
+              r: 0.95 - s * 0.6,
+              g: 0.25 + s * 0.7,
+              b: 0.92,
+              alpha: 0.88 - s * 0.35,
+              animType: 5,
+              phase: baseAng + s * 3.5,
+              emissive: (seg % 3 === 0) ? 0.6 : 0.1
+            });
+          }
+        }
+
+      } else if (name === 'vial') {
+        // Alchemist's Galaxy Vial: Crystalline Flask + Swirling Nebula Vortex + Gold Stopper
+        // 1. Swirling Galaxy Vortex inside the flask
+        for (let i = 0; i < 150; i++) {
+          const t = i / 150;
+          const arm = (i % 3) * ((Math.PI * 2) / 3);
+          const rad = Math.pow(rand(), 0.6) * 0.68;
+          const ang = arm + rad * 4.5 + randRange(-0.25, 0.25);
+          const y = -0.35 + (rand() - 0.5) * 0.55 * (1 - rad * 0.5);
+          addSplat({
+            x: Math.cos(ang) * rad,
+            y,
+            z: Math.sin(ang) * rad,
+            sx: 0.13, sy: 0.055, sz: 0.08,
+            quat: axisAngleQuat(0, 1, 0.2, -ang),
+            r: 0.35 + (1 - rad) * 0.65,
+            g: 0.18 + (1 - rad) * 0.55,
+            b: 0.95,
+            shX: [0.4, 0.2, -0.1],
+            alpha: 0.82,
+            animType: 6,
+            phase: ang,
+            emissive: 0.55
+          });
+        }
+        // 2. Translucent Glass Shell Splats (anisotropic tangent discs)
+        for (let i = 0; i < 95; i++) {
+          const u = rand() * Math.PI * 2;
+          const v = randRange(0.25, 2.85);
+          const rad = 0.85;
+          const x = Math.sin(v) * Math.cos(u) * rad;
+          const y = -0.18 + Math.cos(v) * rad;
+          const z = Math.sin(v) * Math.sin(u) * rad;
+          addSplat({
+            x, y, z,
+            sx: 0.18, sy: 0.18, sz: 0.04,
+            quat: axisAngleQuat(-Math.sin(u), 0, Math.cos(u), v),
+            r: 0.65, g: 0.92, b: 1.0,
+            shX: [0.55, 0.55, 0.55],
+            shY: [0.45, 0.55, 0.65],
+            alpha: 0.26,
+            emissive: 0.25
+          });
+        }
+        // 3. Flask Neck & Ornate Gold Stopper
+        for (let i = 0; i < 36; i++) {
+          const ang = (i / 36) * Math.PI * 2;
+          const row = i % 3;
+          const isGold = row === 2;
+          addSplat({
+            x: Math.cos(ang) * (isGold ? 0.30 : 0.24),
+            y: 0.68 + row * 0.14,
+            z: Math.sin(ang) * (isGold ? 0.30 : 0.24),
+            sx: 0.11, sy: 0.09, sz: 0.11,
+            r: isGold ? 0.98 : 0.58,
+            g: isGold ? 0.78 : 0.42,
+            b: isGold ? 0.26 : 0.28,
+            shY: [0.35, 0.32, 0.1],
+            alpha: 0.95
+          });
+        }
+      }
+
+      document.getElementById('splatCountBadge').textContent = `${splats.length} splats`;
+    }
+
+    buildScene('shrine');
+
+    // Pre-allocated projection buffers
+    let offscreenImg = null;
+    let pixelAccumR = null, pixelAccumG = null, pixelAccumB = null;
+    let pixelTransmittance = null;
+    let pixelDepth = null;
+
+    function ensureBuffers(w, h) {
+      if (!offscreenImg || offscreenImg.width !== w || offscreenImg.height !== h) {
+        viewCanvas.width = w;
+        viewCanvas.height = h;
+        offscreenImg = ctx.createImageData(w, h);
+        const n = w * h;
+        pixelAccumR = new Float32Array(n);
+        pixelAccumG = new Float32Array(n);
+        pixelAccumB = new Float32Array(n);
+        pixelTransmittance = new Float32Array(n);
+        pixelDepth = new Float32Array(n);
+      }
+    }
+
+    // Nearest palette color lookup in Euclidean RGB space
+    function quantizeToPalette(r255, g255, b255, pal) {
+      let bestI = 0;
+      let bestDist = 1e9;
+      for (let i = 0; i < pal.length; i++) {
+        const c = pal[i];
+        const dr = (r255 - c[0]) * 0.30;
+        const dg = (g255 - c[1]) * 0.59;
+        const db = (b255 - c[2]) * 0.11;
+        const d = dr*dr + dg*dg + db*db;
+        if (d < bestDist) {
+          bestDist = d;
+          bestI = i;
+        }
+      }
+      return pal[bestI];
+    }
+
+    // Draw Live Kernel Inspector (bottom right 44x44 preview)
+    function renderKernelPreview(time) {
+      const kw = 22, kh = 22;
+      if (kernelCanvas.width !== kw) {
+        kernelCanvas.width = kw;
+        kernelCanvas.height = kh;
+      }
+      const img = kCtx.createImageData(kw, kh);
+      const data = img.data;
+      const ang = time * 0.9;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      const sx = 5.2 * state.scaleMult, sy = 2.4 * state.scaleMult;
+      const invSx2 = 1 / (sx * sx), invSy2 = 1 / (sy * sy);
+      const ditherAmp = state.ditherSpread;
+
+      for (let py = 0; py < kh; py++) {
+        for (let px = 0; px < kw; px++) {
+          const dx = px - kw * 0.5;
+          const dy = py - kh * 0.5;
+          const rx = dx * ca + dy * sa;
+          const ry = -dx * sa + dy * ca;
+          const power = -0.5 * (rx * rx * invSx2 + ry * ry * invSy2);
+          let alpha = Math.exp(power);
+          const bayer = BAYER4[(py & 3) * 4 + (px & 3)];
+
+          let vis = 0;
+          if (state.mode === 'cel') {
+            vis = alpha > 0.65 ? 1.0 : (alpha > 0.32 ? 0.65 : (alpha > 0.12 ? 0.35 : 0));
+          } else if (state.mode === 'ellipsoid') {
+            const dist = Math.sqrt(-2 * power);
+            vis = Math.abs(dist - 1.3) < 0.25 ? 1.0 : (dist < 1.3 ? 0.28 : 0);
+          } else {
+            vis = (alpha + bayer * ditherAmp) > 0.28 ? alpha : 0;
+          }
+
+          const idx = (py * kw + px) * 4;
+          data[idx]     = Math.min(255, Math.floor(30 + vis * 225));
+          data[idx + 1] = Math.min(255, Math.floor(24 + vis * 130));
+          data[idx + 2] = Math.min(255, Math.floor(45 + vis * 210));
+          data[idx + 3] = 255;
+        }
+      }
+      kCtx.putImageData(img, 0, 0);
+    }
+
+    // Main 3DGS Frame Render
+    let lastTime = performance.now();
+    let frameCount = 0;
+    let fpsTimer = 0;
+
+    function renderFrame(now) {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      state.time += dt;
+      if (state.autoSpin && !isDragging) {
+        state.yaw += dt * 0.42;
+      }
+
+      frameCount++;
+      fpsTimer += dt;
+      if (fpsTimer >= 0.4) {
+        const fps = Math.round(frameCount / fpsTimer);
+        document.getElementById('fpsBadge').textContent = `${fps} FPS`;
+        frameCount = 0;
+        fpsTimer = 0;
+      }
+
+      const W = state.gridW;
+      const H = state.gridH;
+      ensureBuffers(W, H);
+
+      // Camera basis vectors (Orbit Camera)
+      const cy = Math.cos(state.yaw), sy = Math.sin(state.yaw);
+      const cp = Math.cos(state.pitch), sp = Math.sin(state.pitch);
+      const camX = state.distance * cp * sy;
+      const camY = state.distance * sp + 0.18;
+      const camZ = state.distance * cp * cy;
+
+      // Forward (camera look dir), Right, Up
+      const fwdX = -cp * sy, fwdY = -sp, fwdZ = -cp * cy;
+      const rgtX = cy,       rgtY = 0,   rgtZ = -sy;
+      const upX  = -sp * sy, upY  = cp,  upZ  = -sp * cy;
+
+      // View rotation matrix W_view (world -> camera space where +Z is depth into screen)
+      const w00 = rgtX, w01 = rgtY, w02 = rgtZ;
+      const w10 = -upX, w11 = -upY, w12 = -upZ;
+      const w20 = fwdX, w21 = fwdY, w22 = fwdZ;
+
+      const focal = H * 1.15;
+      const halfW = W * 0.5;
+      const halfH = H * 0.5;
+      const scaleSq = state.scaleMult * state.scaleMult;
+      const t = state.time;
+
+      // Orbiting wisp position for dynamic point lighting in Shrine scene
+      const wispAng = t * 1.65;
+      const wispX = Math.cos(wispAng) * 0.95;
+      const wispY = 0.35 + Math.sin(t * 2.8) * 0.22;
+      const wispZ = Math.sin(wispAng) * 0.95;
+
+      // Shockwave ripple progress
+      const waveAge = t - state.shockwaveTime;
+      const waveActive = waveAge >= 0 && waveAge < 1.8;
+      const waveRadius = waveAge * 2.2;
+
+      // Project all 3D Gaussians to 2D screen space
+      const projected = [];
+      for (let i = 0; i < splats.length; i++) {
+        const s = splats[i];
+        let wx = s.x0, wy = s.y0, wz = s.z0;
+
+        // Procedural per-splat animation
+        if (s.animType === 1) {
+          // Gentle wind sway on sakura canopy
+          wx += Math.sin(t * 2.1 + s.phase) * 0.025;
+          wy += Math.cos(t * 1.7 + s.phase) * 0.018;
+        } else if (s.animType === 2) {
+          // Falling & swirling sakura petals
+          const fall = ((t * 0.38 + s.phase) % 1.8) / 1.8;
+          wy = 1.15 - fall * 1.95;
+          wx = s.x0 + Math.sin(t * 1.8 + s.phase * 2) * 0.24;
+          wz = s.z0 + Math.cos(t * 1.5 + s.phase * 2) * 0.24;
+        } else if (s.animType === 3) {
+          // Spirit Wisp trail
+          const trailT = wispAng - s.phase * 0.85;
+          wx = Math.cos(trailT) * 0.95;
+          wy = 0.35 + Math.sin((t - s.phase * 0.4) * 2.8) * 0.22;
+          wz = Math.sin(trailT) * 0.95;
+        } else if (s.animType === 4) {
+          // Jellyfish bell pulse
+          const pulse = 1.0 + Math.sin(t * 3.0 - s.phase * 0.5) * 0.12;
+          wx *= pulse;
+          wz *= pulse;
+          wy += Math.cos(t * 3.0) * 0.06;
+        } else if (s.animType === 5) {
+          // Tentacle wave
+          wx += Math.sin(t * 3.2 - s.phase) * 0.14;
+          wz += Math.cos(t * 2.7 - s.phase) * 0.14;
+        } else if (s.animType === 6) {
+          // Galaxy vortex spin inside flask
+          const spinAng = t * 1.4;
+          const cs = Math.cos(spinAng), ss = Math.sin(spinAng);
+          wx = s.x0 * cs - s.z0 * ss;
+          wz = s.x0 * ss + s.z0 * cs;
+        }
+
+        // Interactive shockwave displacement
+        let waveBoost = 0;
+        if (waveActive) {
+          const distOrigin = Math.hypot(wx, wy, wz);
+          const diff = Math.abs(distOrigin - waveRadius);
+          if (diff < 0.38) {
+            const factor = (1 - diff / 0.38) * (1 - waveAge / 1.8);
+            const invD = 1 / (distOrigin + 0.05);
+            wx += wx * invD * factor * 0.26;
+            wy += wy * invD * factor * 0.26;
+            wz += wz * invD * factor * 0.26;
+            waveBoost = factor * 0.65;
+          }
+        }
+
+        // Transform to camera space
+        const dx = wx - camX, dy = wy - camY, dz = wz - camZ;
+        const tx = w00 * dx + w01 * dy + w02 * dz;
+        const ty = w10 * dx + w11 * dy + w12 * dz;
+        const tz = w20 * dx + w21 * dy + w22 * dz;
+
+        if (tz <= 0.35) continue;
+
+        const invZ = 1.0 / tz;
+        const invZ2 = invZ * invZ;
+        const px = halfW + focal * tx * invZ;
+        const py = halfH + focal * ty * invZ;
+
+        // 3D Covariance Σ_3D -> Camera Space V = W * Σ_3D * W^T
+        const c = s.cov3D;
+        const c00 = c[0]*scaleSq, c01 = c[1]*scaleSq, c02 = c[2]*scaleSq;
+        const c11 = c[3]*scaleSq, c12 = c[4]*scaleSq, c22 = c[5]*scaleSq;
+
+        const t00 = w00*c00 + w01*c01 + w02*c02;
+        const t01 = w00*c01 + w01*c11 + w02*c12;
+        const t02 = w00*c02 + w01*c12 + w02*c22;
+
+        const t10 = w10*c00 + w11*c01 + w12*c02;
+        const t11 = w10*c01 + w11*c11 + w12*c12;
+        const t12 = w10*c02 + w11*c12 + w12*c22;
+
+        const t20 = w20*c00 + w21*c01 + w22*c02;
+        const t21 = w20*c01 + w21*c11 + w22*c12;
+        const t22 = w20*c02 + w21*c12 + w22*c22;
+
+        const v00 = t00*w00 + t01*w01 + t02*w02;
+        const v01 = t00*w10 + t01*w11 + t02*w12;
+        const v02 = t00*w20 + t01*w21 + t02*w22;
+        const v11 = t10*w10 + t11*w11 + t12*w12;
+        const v12 = t10*w20 + t11*w21 + t12*w22;
+        const v22 = t20*w20 + t21*w21 + t22*w22;
+
+        // Perspective Jacobian J = [[f/z, 0, -f*tx/z^2], [0, f/z, -f*ty/z^2]]
+        const j00 = focal * invZ;
+        const j02 = -focal * tx * invZ2;
+        const j11 = focal * invZ;
+        const j12 = -focal * ty * invZ2;
+
+        // 2D Screen Covariance Σ_2D = J * V * J^T + low-pass filter 0.35*I
+        const covA = j00*(j00*v00 + j02*v02) + j02*(j00*v02 + j02*v22) + 0.35;
+        const covB = j00*(j11*v01 + j12*v02) + j02*(j11*v12 + j12*v22);
+        const covC = j11*(j11*v11 + j12*v12) + j12*(j11*v12 + j12*v22) + 0.35;
+
+        const det = covA * covC - covB * covB;
+        if (det <= 1e-6) continue;
+        const invDet = 1.0 / det;
+
+        // Conic inverse Σ_2D^-1 = [[conicA, conicB], [conicB, conicC]]
+        const conicA = covC * invDet;
+        const conicB = -covB * invDet;
+        const conicC = covA * invDet;
+
+        // Eigenvalue bounding radius (3-sigma screen bounds)
+        const mid = 0.5 * (covA + covC);
+        const disc = Math.sqrt(Math.max(0.01, (mid * mid - det)));
+        const lambdaMax = mid + disc;
+        const radius = Math.min(34, Math.ceil(2.65 * Math.sqrt(lambdaMax)));
+
+        if (px + radius < 0 || px - radius >= W || py + radius < 0 || py - radius >= H) continue;
+
+        // View-dependent Spherical Harmonics (1st order directional color + wisp lighting)
+        const dirLen = Math.hypot(dx, dy, dz) || 1;
+        const vx = dx / dirLen, vy = dy / dirLen, vz = dz / dirLen;
+        const shM = state.shStrength * 0.45;
+
+        let cr = s.r + (vx * s.shX[0] + vy * s.shY[0] + vz * s.shZ[0]) * shM + waveBoost * 0.5;
+        let cg = s.g + (vx * s.shX[1] + vy * s.shY[1] + vz * s.shZ[1]) * shM + waveBoost * 0.8;
+        let cb = s.b + (vx * s.shX[2] + vy * s.shY[2] + vz * s.shZ[2]) * shM + waveBoost * 1.0;
+
+        // Dynamic point-light contribution from Spirit Wisp in Shrine scene
+        if (state.scene === 'shrine' && s.animType !== 3) {
+          const ldx = wx - wispX, ldy = wy - wispY, ldz = wz - wispZ;
+          const lDistSq = ldx*ldx + ldy*ldy + ldz*ldz;
+          const atten = 0.26 / (0.28 + lDistSq * 2.2);
+          cr += 0.25 * atten;
+          cg += 0.95 * atten;
+          cb += 0.88 * atten;
+        }
+
+        projected.push({
+          px, py, tz,
+          conicA, conicB, conicC,
+          radius,
+          r: Math.max(0, Math.min(1, cr)),
+          g: Math.max(0, Math.min(1, cg)),
+          b: Math.max(0, Math.min(1, cb)),
+          alpha: s.alpha
+        });
+      }
+
+      // Front-to-back depth sort for accurate transmittance T_i = Π (1 - α_j)
+      projected.sort((a, b) => a.tz - b.tz);
+
+      // Clear per-pixel buffers
+      pixelAccumR.fill(0);
+      pixelAccumG.fill(0);
+      pixelAccumB.fill(0);
+      pixelTransmittance.fill(1.0);
+      pixelDepth.fill(0);
+
+      const mode = state.mode;
+      const ditherSpread = state.ditherSpread;
+
+      // Rasterize sorted 2D Gaussian splats onto low-res pixel grid
+      for (let i = 0; i < projected.length; i++) {
+        const sp = projected[i];
+        const x0 = Math.max(0, Math.floor(sp.px - sp.radius));
+        const x1 = Math.min(W - 1, Math.ceil(sp.px + sp.radius));
+        const y0 = Math.max(0, Math.floor(sp.py - sp.radius));
+        const y1 = Math.min(H - 1, Math.ceil(sp.py + sp.radius));
+
+        for (let py = y0; py <= y1; py++) {
+          const dy = py - sp.py;
+          const rowOffset = py * W;
+          const bayerRow = (py & 3) * 4;
+
+          for (let px = x0; px <= x1; px++) {
+            const pIdx = rowOffset + px;
+            const T = pixelTransmittance[pIdx];
+            if (T < 0.015) continue; // Early ray termination
+
+            const dx = px - sp.px;
+            // Mahalanobis squared distance d^T Σ_2D^-1 d
+            const sigmaSq = sp.conicA * dx * dx + 2.0 * sp.conicB * dx * dy + sp.conicC * dy * dy;
+            if (sigmaSq > 6.5) continue;
+
+            let rawG = Math.exp(-0.5 * sigmaSq);
+            let alpha = sp.alpha * rawG;
+
+            if (mode === 'dither') {
+              // Bayer 4x4 stippled Gaussian falloff
+              const bayer = BAYER4[bayerRow + (px & 3)];
+              if (rawG + bayer * ditherSpread < 0.24) continue;
+              // Quantize Gaussian weight into crisp pixel-art bands
+              alpha = sp.alpha * (rawG > 0.65 ? 0.96 : 0.62);
+            } else if (mode === 'cel') {
+              // Stepped iso-contour rings
+              if (rawG < 0.22) continue;
+              const ring = rawG > 0.68 ? 1.0 : (rawG > 0.42 ? 0.80 : 0.55);
+              alpha = sp.alpha * ring;
+            } else if (mode === 'ellipsoid') {
+              // Show 1.4-sigma covariance contour boundary + major center cross
+              const dist = Math.sqrt(sigmaSq);
+              const isRim = Math.abs(dist - 1.35) < 0.34;
+              const isCore = dist < 0.45;
+              if (!isRim && !isCore && dist > 1.35) continue;
+              alpha = (isRim || isCore) ? 0.92 : 0.18;
+            }
+
+            if (alpha < 0.02) continue;
+
+            const weight = alpha * T;
+            if (mode === 'depth') {
+              const normZ = Math.max(0, Math.min(1, 1.0 - (sp.tz - 2.2) / 3.8));
+              pixelAccumR[pIdx] += weight * (0.2 + 0.8 * Math.pow(normZ, 1.4));
+              pixelAccumG[pIdx] += weight * (0.95 * normZ);
+              pixelAccumB[pIdx] += weight * (0.4 + 0.6 * (1 - normZ));
+            } else if (mode === 'cel') {
+              const shade = rawG > 0.68 ? 1.12 : (rawG > 0.42 ? 0.92 : 0.68);
+              pixelAccumR[pIdx] += weight * Math.min(1, sp.r * shade);
+              pixelAccumG[pIdx] += weight * Math.min(1, sp.g * shade);
+              pixelAccumB[pIdx] += weight * Math.min(1, sp.b * shade);
+            } else {
+              pixelAccumR[pIdx] += weight * sp.r;
+              pixelAccumG[pIdx] += weight * sp.g;
+              pixelAccumB[pIdx] += weight * sp.b;
+            }
+
+            if (pixelDepth[pIdx] === 0 && alpha > 0.25) {
+              pixelDepth[pIdx] = sp.tz;
+            }
+            pixelTransmittance[pIdx] = T * (1.0 - alpha);
+          }
+        }
+      }
+
+      // Resolve framebuffer with background starfield/gradient, silhouette pixel outlines, and palette LUT
+      const imgData = offscreenImg.data;
+      const pal = state.palette === 'true' ? null : PALETTES[state.palette];
+      const drawOutline = state.outline;
+
+      for (let py = 0; py < H; py++) {
+        const vGrad = py / H;
+        const bayerRow = (py & 3) * 4;
+        for (let px = 0; px < W; px++) {
+          const pIdx = py * W + px;
+          const T = pixelTransmittance[pIdx];
+          const opacity = 1.0 - T;
+
+          // Subtle dithered night-sky background
+          const bayer = BAYER4[bayerRow + (px & 3)];
+          const skyShift = vGrad + bayer * 0.06;
+          let bgR = 0.06 + skyShift * 0.05;
+          let bgG = 0.05 + skyShift * 0.04;
+          let bgB = 0.12 + skyShift * 0.10;
+
+          // Deterministic twinkling pixel stars in background
+          const starHash = ((px * 374761393 + py * 668265263) ^ 0x5bf03635) >>> 0;
+          if ((starHash & 255) === 0 && T > 0.85) {
+            const twinkle = 0.45 + 0.55 * Math.sin(t * 3.0 + (starHash & 15));
+            bgR += 0.45 * twinkle;
+            bgG += 0.48 * twinkle;
+            bgB += 0.62 * twinkle;
+          }
+
+          let r = pixelAccumR[pIdx] + T * bgR;
+          let g = pixelAccumG[pIdx] + T * bgG;
+          let b = pixelAccumB[pIdx] + T * bgB;
+
+          // Pixel Art Silhouette / Depth Discontinuity Outline
+          if (drawOutline && px > 0 && px < W - 1 && py > 0 && py < H - 1) {
+            const zC = pixelDepth[pIdx];
+            if (opacity < 0.35) {
+              // Outer dark pixel contour around opaque splat clusters
+              const nOp = (1 - pixelTransmittance[pIdx - 1] > 0.55) ||
+                          (1 - pixelTransmittance[pIdx + 1] > 0.55) ||
+                          (1 - pixelTransmittance[pIdx - W] > 0.55) ||
+                          (1 - pixelTransmittance[pIdx + W] > 0.55);
+              if (nOp) {
+                r *= 0.22; g *= 0.18; b *= 0.32;
+              }
+            } else if (zC > 0) {
+              // Internal depth crease highlight/shadow
+              const zU = pixelDepth[pIdx - W] || zC;
+              const zL = pixelDepth[pIdx - 1] || zC;
+              if (zC - zU > 0.45 || zC - zL > 0.45) {
+                r *= 0.52; g *= 0.48; b *= 0.62;
+              }
+            }
+          }
+
+          let r255 = Math.max(0, Math.min(255, Math.floor(r * 255 + bayer * 14)));
+          let g255 = Math.max(0, Math.min(255, Math.floor(g * 255 + bayer * 14)));
+          let b255 = Math.max(0, Math.min(255, Math.floor(b * 255 + bayer * 14)));
+
+          if (pal) {
+            const q = quantizeToPalette(r255, g255, b255, pal);
+            r255 = q[0]; g255 = q[1]; b255 = q[2];
+          }
+
+          const outIdx = pIdx * 4;
+          imgData[outIdx]     = r255;
+          imgData[outIdx + 1] = g255;
+          imgData[outIdx + 2] = b255;
+          imgData[outIdx + 3] = 255;
+        }
+      }
+
+      ctx.putImageData(offscreenImg, 0, 0);
+      renderKernelPreview(t);
+      requestAnimationFrame(renderFrame);
+    }
+
+    // Pointer Orbit / Zoom / Shockwave Controls
+    let isDragging = false;
+    let dragStartX = 0, dragStartY = 0;
+    let dragMoved = false;
+
+    viewCanvas.addEventListener('pointerdown', (e) => {
+      isDragging = true;
+      dragMoved = false;
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+      viewCanvas.setPointerCapture(e.pointerId);
+    });
+
+    viewCanvas.addEventListener('pointermove', (e) => {
+      if (!isDragging) return;
+      const dx = e.clientX - dragStartX;
+      const dy = e.clientY - dragStartY;
+      if (Math.hypot(dx, dy) > 3) dragMoved = true;
+      state.yaw -= dx * 0.011;
+      state.pitch = Math.max(-1.15, Math.min(1.25, state.pitch + dy * 0.011));
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+    });
+
+    viewCanvas.addEventListener('pointerup', (e) => {
+      isDragging = false;
+      viewCanvas.releasePointerCapture(e.pointerId);
+      if (!dragMoved) {
+        state.shockwaveTime = state.time;
+      }
+    });
+
+    viewCanvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      state.distance = Math.max(2.3, Math.min(7.5, state.distance + e.deltaY * 0.003));
+    }, { passive: false });
+
+    // UI Bindings
+    document.getElementById('sceneSelect').addEventListener('change', (e) => {
+      state.scene = e.target.value;
+      buildScene(state.scene);
+      state.shockwaveTime = state.time;
+    });
+
+    document.getElementById('modeSelect').addEventListener('change', (e) => {
+      state.mode = e.target.value;
+    });
+
+    document.getElementById('paletteSelect').addEventListener('change', (e) => {
+      state.palette = e.target.value;
+    });
+
+    document.getElementById('sliderRes').addEventListener('input', (e) => {
+      const w = parseInt(e.target.value, 10);
+      const h = Math.round(w * (80 / 112));
+      state.gridW = w;
+      state.gridH = h;
+      document.getElementById('valRes').textContent = `${w}p`;
+      document.getElementById('resReadout').textContent = `${w}×${h} px`;
+    });
+
+    document.getElementById('sliderScale').addEventListener('input', (e) => {
+      state.scaleMult = parseFloat(e.target.value);
+      document.getElementById('valScale').textContent = `${state.scaleMult.toFixed(2)}×`;
+    });
+
+    document.getElementById('sliderDither').addEventListener('input', (e) => {
+      state.ditherSpread = parseFloat(e.target.value);
+      document.getElementById('valDither').textContent = state.ditherSpread.toFixed(2);
+    });
+
+    document.getElementById('sliderSH').addEventListener('input', (e) => {
+      state.shStrength = parseFloat(e.target.value);
+      document.getElementById('valSH').textContent = state.shStrength.toFixed(2);
+    });
+
+    document.getElementById('chkOutline').addEventListener('change', (e) => {
+      state.outline = e.target.checked;
+    });
+
+    document.getElementById('btnSpin').addEventListener('click', (e) => {
+      state.autoSpin = !state.autoSpin;
+      e.target.textContent = `Auto-Orbit: ${state.autoSpin ? 'ON' : 'OFF'}`;
+    });
+
+    document.getElementById('btnPulse').addEventListener('click', () => {
+      state.shockwaveTime = state.time;
+    });
+
+    requestAnimationFrame(renderFrame);
+  </script>
+</body>
+</html>
