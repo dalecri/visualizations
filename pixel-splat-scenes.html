@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pixel Splat Scenes — Cristobal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --void:#1E1826; --panel:#2A2233; --line:#3D3448;
+    --ink:#EDE7F2; --dim:#9B8FA8; --amber:#F2C94C;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%}
+  body{background:var(--void);color:var(--ink);font-family:'Space Mono',ui-monospace,monospace;display:flex;flex-direction:column;height:100dvh;overflow:hidden}
+  header{padding:14px 18px 10px;display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 18px}
+  h1{font-size:15px;letter-spacing:.14em;font-weight:700}
+  h1 .dot{color:var(--amber)}
+  #desc{color:var(--dim);font-size:12px;flex:1;min-width:200px}
+  nav{display:flex;flex-wrap:wrap;gap:8px;padding:0 18px 12px}
+  nav button{font:inherit;font-size:12.5px;letter-spacing:.04em;background:var(--panel);color:var(--ink);
+    border:1px solid var(--line);border-radius:999px;padding:8px 16px;cursor:pointer;transition:border-color .15s,color .15s}
+  nav button:hover{border-color:var(--amber)}
+  nav button.active{background:var(--amber);border-color:var(--amber);color:#241a04;font-weight:700}
+  #stage{flex:1;position:relative;border-top:1px solid var(--line)}
+  iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block;background:#000}
+  footer{padding:8px 18px;color:var(--dim);font-size:11px;display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--line)}
+  footer a{color:var(--dim)}
+  @media (max-width:560px){ #desc{display:none} }
+</style>
+</head>
+<body>
+<header>
+  <h1>PIXEL SPLAT SCENES <span class="dot">●</span></h1>
+  <p id="desc"></p>
+</header>
+<nav id="tabs" aria-label="Choose a scene"></nav>
+<div id="stage"><iframe id="view" title="Pixel splat scene" allow="fullscreen"></iframe></div>
+<footer>
+  <span>3D gaussian splat renders · use ← → keys to switch scenes</span>
+  <span><a href="pixel-splat-renderer.html">Open the renderer</a></span>
+</footer>
+<script>
+  const SCENES = [
+    { id:'sunset',    name:'Sunset Lookout',        file:'pixel-splat-sunset-lookout.html',
+      desc:'Animated pixel art sunset seen from a cliff lookout, built from 3D gaussian splats.' },
+    { id:'moss',      name:'Moss Forest',           file:'pixel-splat-moss-forest.html',
+      desc:'Animated pixel art forest with mossy ground, built from 3D gaussian splats.' },
+    { id:'riviere',   name:'Rivière Rouge, LaBelle', file:'pixel-splat-riviere-rouge-labelle.html',
+      desc:'A red-tinted river flowing past spruce, birch and maple banks, built from 3D gaussian splats.' },
+    { id:'cyberpunk', name:'Cyberpunk City',        file:'pixel-splat-cyberpunk-city.html',
+      desc:'A cyberpunk street of dark towers and flickering neon reflected in wet pavement, built from 3D gaussian splats.' }
+  ];
+  const tabs = document.getElementById('tabs');
+  const view = document.getElementById('view');
+  const desc = document.getElementById('desc');
+  let current = -1;
+  SCENES.forEach((s, i) => {
+    const b = document.createElement('button');
+    b.textContent = s.name;
+    b.addEventListener('click', () => show(i));
+    tabs.appendChild(b);
+  });
+  function show(i){
+    if (i === current) return;
+    current = (i + SCENES.length) % SCENES.length;
+    const s = SCENES[current];
+    view.src = s.file;
+    desc.textContent = s.desc;
+    document.title = s.name + ' — Pixel Splat Scenes';
+    [...tabs.children].forEach((b, j) => b.classList.toggle('active', j === current));
+    const url = new URL(location.href);
+    url.searchParams.set('scene', s.id);
+    history.replaceState(null, '', url);
+  }
+  document.addEventListener('keydown', e => {
+    if (e.key === 'ArrowRight') show(current + 1);
+    if (e.key === 'ArrowLeft')  show(current - 1);
+  });
+  const start = SCENES.findIndex(s => s.id === new URLSearchParams(location.search).get('scene'));
+  show(start >= 0 ? start : 0);
+</script>
+</body>
+</html>
