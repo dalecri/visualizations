@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Iso Room Colouring Page Generator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#241f31; --surface:#2e2840; --surface-2:#282237; --line:#3d3550;
+    --text:#ede7f2; --muted:#9b8fa8; --accent:#f2b950; --accent-ink:#2a2112;
+    --ring:rgba(242,185,80,.22); --ease:cubic-bezier(.4,0,.2,1);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:'Space Mono',ui-monospace,monospace}
+  .app{display:grid;grid-template-columns:260px 1fr;gap:20px;height:100vh;padding:20px}
+  .panel{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:22px;overflow:auto}
+  h1{font-size:13px;line-height:1.45;margin:0;font-weight:700;letter-spacing:.02em}
+  .group{display:flex;flex-direction:column;gap:9px}
+  .label{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.12em}
+  .seg{display:flex;flex-direction:column;gap:6px}
+  .seg button,.btn{font:inherit;font-size:12px;color:var(--text);background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:9px 12px;text-align:left;cursor:pointer;transition:border-color .2s var(--ease),background .2s var(--ease),color .2s var(--ease)}
+  .seg button:hover,.btn:hover{border-color:#5a4f70}
+  .seg button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);background:#2f2838}
+  .btn{text-align:center}
+  .seg.row{flex-direction:row}
+  .seg.row button{flex:1;text-align:center;padding:9px 4px}
+  .btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:700}
+  .btn.primary:hover{filter:brightness(1.06)}
+  .btn:focus-visible,.seg button:focus-visible,input:focus-visible{outline:none;box-shadow:0 0 0 3px var(--ring)}
+  input[type=range]{width:100%;accent-color:var(--accent);margin:0}
+  .ticks{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
+  .ticks span.on{color:var(--accent)}
+  .seedrow{display:flex;gap:6px}
+  .seedrow input{flex:1;min-width:0;font:inherit;font-size:12px;color:var(--text);background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:9px 10px}
+  .seedrow .btn{padding:9px 12px}
+  .spacer{flex:1}
+  .stage{display:flex;align-items:center;justify-content:center;min-width:0;min-height:0}
+  .frame{position:relative;background:#fff;border-radius:16px;box-shadow:0 18px 50px rgba(0,0,0,.35);overflow:hidden}
+  .frame canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+  #hover{pointer-events:none}
+  .frame.pick{cursor:pointer}
+  .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(20px);opacity:0;background:var(--surface);border:1px solid var(--line);color:var(--text);font-size:12px;padding:9px 14px;border-radius:10px;transition:all .25s var(--ease);pointer-events:none}
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  @media (max-width:760px){
+    .app{grid-template-columns:1fr;grid-template-rows:auto auto;height:auto;padding:12px;gap:12px}
+    .stage{order:-1}
+    .seg{flex-direction:row;flex-wrap:wrap}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="panel">
+    <h1>Iso Room Colouring Page Generator</h1>
+    <div class="group">
+      <div class="label">Theme</div>
+      <div class="seg" id="theme">
+        <button data-t="b">Bedroom</button>
+        <button data-t="s">Studio</button>
+        <button data-t="n">Reading nook</button>
+        <button data-t="p">Plant room</button>
+        <button data-t="r" aria-pressed="true">Random</button>
+      </div>
+    </div>
+    <div class="group">
+      <div class="label">View</div>
+      <div class="seg row" id="viewsel">
+        <button data-v="i" aria-pressed="true">Iso</button>
+        <button data-v="o">1-point</button>
+        <button data-v="t">2-point</button>
+      </div>
+    </div>
+    <div class="group">
+      <div class="label">Density</div>
+      <input type="range" id="density" min="1" max="3" step="1" value="2">
+      <div class="ticks" id="ticks"><span>Sparse</span><span class="on">Medium</span><span>Cluttered</span></div>
+    </div>
+    <button class="btn primary" id="new">New room</button>
+    <div class="group">
+      <div class="label">Seed</div>
+      <div class="seedrow"><input id="seed" spellcheck="false" autocomplete="off"><button class="btn" id="load">Load</button></div>
+    </div>
+    <div class="spacer"></div>
+    <button class="btn" id="save">Save PNG</button>
+  </aside>
+  <main class="stage" id="stage">
+    <div class="frame" id="frame"><canvas id="view"></canvas><canvas id="hover"></canvas></div>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script id="gen">
+/* ================= GENERATOR (pure, no DOM) ================= */
+const N = 10, H = 7, T = 0.5, EPS = 1e-6;
+const rd = x => Math.round(x * 100) / 100;
+
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function hash(...ns){let h=2166136261>>>0;for(const n of ns){h^=(n>>>0);h=Math.imul(h,16777619);h^=h>>>15;h=Math.imul(h,2246822519);h^=h>>>13}return h>>>0}
+function RNG(seed){const f=mulberry32(seed);const o={f,int:(a,b)=>a+Math.floor(f()*(b-a+1)),pick:a=>a[Math.floor(f()*a.length)],chance:p=>f()<p,range:(a,b)=>a+f()*(b-a),shuffle:a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(f()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}};return o}
+
+const bx = (u0,v0,z0,u1,v1,z1) => [rd(u0),rd(v0),rd(z0),rd(u1),rd(v1),rd(z1)];
+const legs4 = (u0,v0,u1,v1,s,h) => [bx(u0,v0,0,u0+s,v0+s,h),bx(u1-s,v0,0,u1,v0+s,h),bx(u0,v1-s,0,u0+s,v1,h),bx(u1-s,v1-s,0,u1,v1,h)];
+const rect = (a0,b0,a1,b1) => [[a0,b0],[a1,b0],[a1,b1],[a0,b1]].map(p=>p.map(rd));
+function pixCircle(cx,cy,r){const a=r*.42,m=r*.75;return [[-a,-r],[a,-r],[a,-m],[m,-m],[m,-a],[r,-a],[r,a],[m,a],[m,m],[a,m],[a,r],[-a,r],[-a,m],[-m,m],[-m,a],[-r,a],[-r,-a],[-m,-a],[-m,-m],[-a,-m]].map(([x,y])=>[rd(cx+x),rd(cy+y)])}
+function stepTri(c,base,hw,ht,n){const ys=[],pts=[];for(let k=0;k<=n;k++)ys.push(base+ht*k/n);for(let k=0;k<n;k++){const x=c-hw+hw*k/n;pts.push([x,ys[k]],[x,ys[k+1]])}for(let k=n-1;k>=0;k--){const x=c+hw-hw*k/n;pts.push([x,ys[k+1]],[x,ys[k]])}return pts.map(p=>p.map(rd))}
+const V = (at,pts,under) => ({pl:'v',at,pts,under:!!under});
+const Zp = (at,pts) => ({pl:'z',at,pts});
+
+/* ---------- small helpers for decor ---------- */
+function potBoxes(){return [bx(.22,.22,0,.78,.78,.55),bx(.17,.17,.55,.83,.83,.7)]}
+
+function booksRow(r,u0,u1,v0,v1,z,maxh,minh){const B=[];let u=u0;while(u<u1-.12){if(r.chance(.12)){u+=.25;continue}const w=r.pick([.15,.2,.2,.25,.3]);if(u+w>u1)break;const h=rd(Math.max(minh,maxh*r.range(.6,.95)));B.push(bx(u,v0,z,u+w,v1,z+h));u=rd(u+w)}return B}
+
+/* ---------- object library ---------- */
+const LIB = {
+  bed:{kind:'wall',fp:[3,5],variants:{
+    classic:(r,w,d)=>[bx(.1,.05,0,w-.1,.4,2.6),bx(.1,.4,.3,w-.1,d-.1,.8),bx(.1,.4,0,.4,.7,.3),bx(w-.4,.4,0,w-.1,.7,.3),bx(.1,d-.4,0,.4,d-.1,.3),bx(w-.4,d-.4,0,w-.1,d-.1,.3),bx(.2,.45,.8,w-.2,d-.2,1.3),bx(.5,.6,1.3,w-.5,1.4,1.6),bx(.15,2,1.3,w-.15,d-.15,1.5),bx(.15,2,1.5,w-.15,2.4,1.6)],
+    platform:(r,w,d)=>[bx(.1,.05,0,w-.1,d-.1,.5),bx(.1,.05,.5,w-.1,.2,2.2),bx(.2,.25,.5,w-.2,d-.2,1.1),bx(.35,.4,1.1,w/2-.1,1.1,1.4),bx(w/2+.1,.4,1.1,w-.35,1.1,1.4),bx(.2,1.8,1.1,w-.2,d-.2,1.3),...(r.chance(.6)?[bx(.2,1.8,1.3,w-.2,2.2,1.4)]:[])],
+    posts:(r,w,d)=>[bx(.1,.05,0,.45,.4,3),bx(w-.45,.05,0,w-.1,.4,3),bx(.45,.1,.8,w-.45,.35,2.6),bx(.1,d-.45,0,.45,d-.1,1.8),bx(w-.45,d-.45,0,w-.1,d-.1,1.8),bx(.45,d-.4,.8,w-.45,d-.15,1.5),bx(.1,.4,.3,w-.1,d-.45,.8),bx(.2,.45,.8,w-.2,d-.5,1.3),bx(.5,.6,1.3,w-.5,1.3,1.6),bx(.2,2,1.3,w-.2,d-.5,1.45)],
+  }},
+  desk:{kind:'wall',fp:[4,2],top:2.6,variants:{
+    legs:(r,w,d)=>[bx(.1,.05,2.3,w-.1,d-.1,2.6),...legs4(.2,.15,w-.2,d-.2,.3,2.3)],
+    drawers:(r,w,d)=>[bx(.1,.05,2.3,w-.1,d-.1,2.6),bx(w-1.5,.15,0,w-.2,d-.25,1.2),bx(w-1.5,.15,1.2,w-.2,d-.25,2.3),bx(w-1.05,d-.25,1.6,w-.65,d-.15,1.75),bx(w-1.05,d-.25,.5,w-.65,d-.15,.65),bx(.2,.15,0,.5,.45,2.3),bx(.2,d-.5,0,.5,d-.2,2.3)],
+    trestle:(r,w,d)=>[bx(.1,.05,2.3,w-.1,d-.1,2.6),bx(.25,.25,0,.55,d-.3,2.3),bx(w-.55,.25,0,w-.25,d-.3,2.3),bx(.55,d/2-.15,.5,w-.55,d/2+.15,.8)],
+  }},
+  shelf:{kind:'wall',fp:[3,1],variants:{
+    bookshelf:(r,w,d,maxH)=>{const hs=[4.4,5.6].filter(h=>h<=maxH);if(!hs.length)return null;const h=r.pick(hs);const n=h<5?3:4,t=.2,s=.25;const ch=(h-(n+1)*t)/n;const B=[bx(.1,.05,0,.1+s,d-.1,h),bx(w-.1-s,.05,0,w-.1,d-.1,h)];const iu0=rd(.1+s),iu1=rd(w-.1-s);for(let k=0;k<=n;k++){const z=k*(ch+t);B.push(bx(iu0,.05,z,iu1,d-.1,z+t));if(k<n)B.push(...booksRow(r,iu0+.05,iu1-.05,.15,d-.2,rd(z+t),ch-.12,.4))}return B},
+    cubby:(r,w,d,maxH)=>{if(maxH<3)return null;const m=w/2;const B=[bx(.1,.05,0,.35,d-.1,3),bx(w-.35,.05,0,w-.1,d-.1,3),bx(.35,.05,0,w-.35,d-.1,.25),bx(.35,.05,1.375,w-.35,d-.1,1.625),bx(.35,.05,2.75,w-.35,d-.1,3),bx(m-.1,.05,.25,m+.1,d-.1,1.375),bx(m-.1,.05,1.625,m+.1,d-.1,2.75)];
+      for(const [u0,u1] of [[.35,m-.1],[m+.1,w-.35]])for(const z of [.25,1.625]){const k=r.int(0,3);
+        if(k===0)B.push(...booksRow(r,rd(u0+.05),rd(u1-.05),.15,d-.2,z,1.0,.5));
+        else if(k===1)B.push(bx(u0+.1,.15,z,u1-.1,d-.15,z+.75));
+        else if(k===2){const c=(u0+u1)/2;B.push(bx(c-.25,.25,z,c+.25,.75,z+.4),bx(c-.35,.15,z+.4,c+.35,.85,z+.85))}}
+      return B},
+    dresser:(r,w,d,maxH)=>{if(maxH<3)return null;const B=[...legs4(.15,.1,w-.15,d-.2,.25,.3),bx(.1,.05,.3,w-.1,d-.15,2.8),bx(.05,.05,2.8,w-.05,d-.1,3)];for(let i=0;i<3;i++){const z=.42+i*.79;B.push(bx(.25,d-.15,z,w-.25,d-.1,z+.67),bx(w/2-.12,d-.1,z+.27,w/2+.12,d-.05,z+.4))}return B},
+  }},
+  nightstand:{kind:'wall',fp:[1,1],top:2,variants:{
+    drawer:(r)=>[...legs4(.15,.1,.85,.85,.15,.3),bx(.1,.05,.3,.9,.85,1.85),bx(.05,.05,1.85,.95,.9,2),bx(.2,.85,1,.8,.9,1.6),bx(.45,.9,1.25,.55,.95,1.35)],
+    crate:(r)=>[bx(.1,.05,0,.9,.9,.9),bx(.1,.05,.9,.9,.9,1.85),bx(.05,.05,1.85,.95,.95,2)],
+    pedestal:(r)=>[bx(.2,.2,0,.8,.8,.2),bx(.4,.4,.2,.6,.6,1.8),bx(.1,.1,1.8,.9,.9,2)],
+  }},
+  top:{kind:'top',fp:[1,1],variants:{
+    lamp:()=>[bx(.35,.35,0,.65,.65,.12),bx(.45,.45,.12,.55,.55,.65),bx(.2,.2,.65,.8,.8,1.15)],
+    books:(r)=>{const B=[];let a=[.15,.2,.85,.8],z=0;const n=r.int(2,3);for(let i=0;i<n;i++){const th=r.pick([.12,.15,.2]);B.push(bx(a[0],a[1],z,a[2],a[3],z+th));z=rd(z+th);const s=r.pick([.03,.05,.08]);a=[a[0]+s,a[1]+s*1.5,a[2]-s*1.5,a[3]-s].map(rd)}return B},
+    mug:()=>[bx(.35,.35,0,.65,.65,.4),bx(.65,.45,.1,.75,.55,.3)],
+    plantlet:()=>[bx(.3,.3,0,.7,.7,.35),bx(.2,.2,.35,.8,.8,.75),bx(.35,.35,.75,.65,.65,1)],
+    laptop:()=>[bx(.15,.25,0,.85,.75,.06),bx(.15,.25,.06,.85,.33,.6)],
+    radio:()=>[bx(.15,.3,0,.85,.7,.45),bx(.6,.7,.2,.72,.78,.32),bx(.22,.4,.45,.28,.46,.95)],
+    monitor:()=>[bx(.35,.3,0,.65,.6,.1),bx(.45,.4,.1,.55,.5,.4),bx(.1,.35,.4,.9,.45,1.1)],
+    candle:()=>[bx(.38,.38,0,.62,.62,.35),bx(.46,.46,.35,.54,.54,.47)],
+  }},
+  seating:{kind:'free',fp:[2,2],variants:{
+    chair:()=>[...legs4(.45,.45,1.55,1.55,.2,1.1),bx(.4,.4,1.1,1.6,1.6,1.3),bx(.4,.4,1.3,1.6,.6,2.7)],
+    stool:()=>[...legs4(.55,.55,1.45,1.45,.18,1.2),bx(.5,.5,1.2,1.5,1.5,1.4),bx(.73,.58,.5,1.27,.7,.6)],
+    beanbag:()=>[bx(.2,.2,0,1.8,1.8,.6),bx(.3,.25,.6,1.7,.75,1.5),bx(.35,.75,.6,1.65,1.7,.9)],
+    armchair:()=>[...legs4(.2,.2,1.8,1.8,.2,.25),bx(.15,.15,.25,1.85,1.85,.9),bx(.15,.15,.9,1.85,.6,2.2),bx(.15,.6,.9,.5,1.85,1.5),bx(1.5,.6,.9,1.85,1.85,1.5),bx(.5,.6,.9,1.5,1.8,1.15)],
+  }},
+  plant:{kind:'free',fp:[1,1],variants:{
+    leafy:()=>[...potBoxes(),bx(.45,.45,.7,.55,.55,1.2),bx(.1,.1,1.2,.9,.9,1.8),bx(.2,.2,1.8,.8,.8,2.3),bx(.35,.35,2.3,.65,.65,2.6)],
+    cactus:()=>[...potBoxes(),bx(.35,.35,.7,.65,.65,2.5),bx(.15,.42,1.4,.35,.58,1.6),bx(.15,.42,1.6,.3,.58,2.1),bx(.65,.42,1.7,.85,.58,1.9),bx(.7,.42,1.9,.85,.58,2.3)],
+    snake:()=>[...potBoxes(),bx(.3,.3,.7,.42,.42,2.6),bx(.5,.32,.7,.62,.44,3),bx(.4,.55,.7,.52,.67,2.2),bx(.6,.58,.7,.72,.7,2.5)],
+    bush:()=>[bx(.15,.15,0,.85,.85,.45),bx(.08,.08,.45,.92,.92,1),bx(.18,.18,1,.82,.82,1.4),bx(.3,.3,1.4,.7,.7,1.6)],
+    monstera:()=>[...potBoxes(),bx(.45,.45,.7,.55,.55,2.3),bx(.08,.4,1.5,.45,.6,1.62),bx(.55,.4,1.85,.92,.6,1.97),bx(.4,.08,2,.6,.45,2.12),bx(.25,.25,2.3,.75,.75,2.55)],
+  }},
+  floorlamp:{kind:'free',fp:[1,1],variants:{
+    classic:()=>[bx(.25,.25,0,.75,.75,.15),bx(.45,.45,.15,.55,.55,3.6),bx(.15,.15,3.6,.85,.85,4.3)],
+    arm:()=>[bx(.2,.2,0,.6,.6,.15),bx(.35,.35,.15,.45,.45,3.7),bx(.35,.45,3.6,.45,.85,3.7),bx(.2,.55,3.1,.6,.95,3.6)],
+    lantern:()=>[bx(.25,.25,0,.75,.75,.15),bx(.45,.45,.15,.55,.55,2.6),bx(.2,.2,2.6,.8,.8,3.3),bx(.35,.35,3.3,.65,.65,3.45)],
+  }},
+  crate:{kind:'free',fp:[1,1],variants:{
+    stack:(r)=>{const B=[bx(.1,.1,0,.9,.9,.4),bx(.1,.1,.4,.9,.9,.8)];if(r.chance(.6))B.push(bx(.15,.15,.8,.85,.85,1.2),bx(.15,.15,1.2,.85,.85,1.6));return B},
+    lidbox:()=>[bx(.12,.12,0,.88,.88,.65),bx(.08,.08,.65,.92,.92,.8)],
+    records:()=>[bx(.1,.1,0,.9,.9,.35),bx(.1,.1,.35,.9,.9,.7),...[0,1,2,3].map(i=>bx(.17+i*.17,.2,.7,.27+i*.17,.8,1.15))],
+    speaker:()=>[bx(.15,.15,0,.85,.85,1.3),bx(.3,.85,.7,.7,.9,1.1),bx(.35,.85,.2,.65,.9,.5)],
+  }},
+  cat:{kind:'free',fp:[1,2],variants:{
+    loaf:()=>[bx(.2,.5,0,.8,1.6,.55),bx(.25,.1,.05,.75,.5,.6),bx(.28,.15,.6,.42,.3,.75),bx(.58,.15,.6,.72,.3,.75),bx(.62,1.6,0,.78,1.9,.15)],
+    sitting:()=>[bx(.25,.7,0,.75,1.5,.9),bx(.3,.6,.9,.7,1,1.25),bx(.32,.65,1.25,.44,.77,1.4),bx(.56,.65,1.25,.68,.77,1.4),bx(.3,.4,0,.45,.7,.12),bx(.55,.4,0,.7,.7,.12),bx(.75,1.1,0,.9,1.8,.12)],
+    curled:()=>[bx(.15,.4,0,.85,1.6,.35),bx(.3,.55,.35,.7,1.45,.5),bx(.2,.1,0,.6,.4,.35),bx(.22,.14,.35,.32,.26,.45),bx(.46,.14,.35,.56,.26,.45),bx(.6,.15,0,.85,.4,.1)],
+  }},
+  rug:{kind:'rug',variants:{
+    bordered:(r,w,d)=>({b:[],dc:[Zp(0,rect(.1,.1,w-.1,d-.1)),Zp(0,rect(.45,.45,w-.45,d-.45))]}),
+    striped:(r,w,d)=>{const dc=[];const n=Math.max(3,Math.round((w-.2)/.6));const sw=(w-.2)/n;for(let i=0;i<n;i++)dc.push(Zp(0,rect(.1+i*sw,.1,.1+(i+1)*sw,d-.1)));return{b:[],dc}},
+    round:(r,w,d)=>{const cx=w/2,cy=d/2,rx=w/2-.1,ry=d/2-.1;const p=(sx,sy)=>{const a=.42,m=.75;return [[-a,-1],[a,-1],[a,-m],[m,-m],[m,-a],[1,-a],[1,a],[m,a],[m,m],[a,m],[a,1],[-a,1],[-a,m],[-m,m],[-m,a],[-1,a],[-1,-a],[-m,-a],[-m,-m],[-a,-m]].map(([x,y])=>[rd(cx+x*sx),rd(cy+y*sy)])};return{b:[],dc:[Zp(0,p(rx,ry)),Zp(0,p(rx*.6,ry*.6))]}},
+    diamond:(r,w,d)=>({b:[],dc:[Zp(0,rect(.1,.1,w-.1,d-.1)),Zp(0,[[w/2,.4],[w-.4,d/2],[w/2,d-.4],[.4,d/2]].map(p=>p.map(rd)))]}),
+  }},
+  window:{kind:'decor',variants:{
+    fourpane:(r,w,h)=>{const f=frameBoxes(0,w,h);const hm=h/2+.09;f.push(bx(w/2-.06,0,.18,w/2+.06,.1,h-.18),bx(.18,0,hm-.06,w/2-.06,.1,hm+.06),bx(w/2+.06,0,hm-.06,w-.18,.1,hm+.06));return{b:f,dc:windowView(r,.18,.18,w-.18,h-.18)}},
+    curtains:(r,w,h)=>{if(w<2.6)return windowVariants().fourpane(r,w,h);const f=frameBoxes(.5,w-.5,h-.15);const cz=.2;f.push(bx(0,0,h-.15,w,.12,h),bx(0,0,cz,.25,.3,h-.15),bx(.25,0,cz,.5,.3,h-.15),bx(w-.5,0,cz,w-.25,.3,h-.15),bx(w-.25,0,cz,w,.3,h-.15),bx(w/2-.06,0,.18,w/2+.06,.1,h-.33));return{b:f,dc:windowView(r,.68,.18,w-.68,h-.33)}},
+    blinds:(r,w,h)=>{const f=frameBoxes(0,w,h);const dc=[];const top=h-.18,bot=.18;const k=Math.max(4,Math.round((top-bot)/.32));const st=(top-bot)/k;const stop=r.int(Math.ceil(k*.4),k);for(let i=0;i<stop;i++)dc.push(V(0,rect(.18,top-(i+1)*st,w-.18,top-i*st),true));return{b:f,dc:dc.concat(stop<k?windowView(r,.18,bot,w-.18,top-stop*st):[])}},
+  }},
+  art:{kind:'decor',variants:{
+    mountains:(r,w,h)=>art(r,w,h,(u0,z0,u1,z1)=>{const W=u1-u0,Hh=z1-z0;return [pixCircle(u0+W*.72,z0+Hh*.75,Math.min(W,Hh)*.12),stepTri(u0+W*.35,z0,W*.33,Hh*.62,4),stepTri(u0+W*.68,z0,W*.3,Hh*.42,3)]}),
+    sun:(r,w,h)=>art(r,w,h,(u0,z0,u1,z1)=>{const W=u1-u0,Hh=z1-z0;return [pixCircle(u0+W/2,z0+Hh*.58,Math.min(W,Hh)*.26),rect(u0,z0,u1,z0+Hh*.28),rect(u0,z0,u1,z0+Hh*.14)]}),
+    catface:(r,w,h)=>art(r,w,h,(u0,z0,u1,z1)=>{const W=u1-u0,Hh=z1-z0,s=Math.min(W,Hh)*.8,cx=u0+W/2,cz=z0+Hh/2;const q=(x,y)=>[rd(cx-s/2+x*s),rd(cz-s/2+y*s)];return [[[0,0],[1,0],[1,.72],[.85,1],[.68,.72],[.32,.72],[.15,1],[0,.72]].map(p=>q(...p)),[[.22,.38],[.36,.38],[.36,.52],[.22,.52]].map(p=>q(...p)),[[.64,.38],[.78,.38],[.78,.52],[.64,.52]].map(p=>q(...p)),[[.44,.22],[.56,.22],[.56,.3],[.44,.3]].map(p=>q(...p))]}),
+    waves:(r,w,h)=>art(r,w,h,(u0,z0,u1,z1)=>{const W=u1-u0,Hh=z1-z0;const out=[];for(let k=3;k>=1;k--){const top=z0+Hh*k/4.2,st=Hh*.06,n=6,sw=W/n;const pts=[[u0,z0]];pts.push([u1,z0]);for(let i=n-1;i>=0;i--){const y=top+((i%2)?st:0);pts.push([u0+(i+1)*sw,y],[u0+i*sw,y])}out.push(pts.map(p=>p.map(rd)))}out.push(pixCircle(u0+W*.75,z0+Hh*.85,Math.min(W,Hh)*.09));return out}),
+    heart:(r,w,h)=>art(r,w,h,(u0,z0,u1,z1)=>{const W=u1-u0,Hh=z1-z0,s=Math.min(W/7,Hh/6)*.8,ox=u0+(W-7*s)/2,oz=z0+(Hh-6*s)/2;return [[[3,0],[4,0],[4,1],[5,1],[5,2],[6,2],[6,3],[7,3],[7,5],[6,5],[6,6],[4,6],[4,5],[3,5],[3,6],[1,6],[1,5],[0,5],[0,3],[1,3],[1,2],[2,2],[2,1],[3,1]].map(([x,y])=>[rd(ox+x*s),rd(oz+y*s)])]}),
+    swatches:(r,w,h)=>art(r,w,h,(u0,z0,u1,z1)=>{const g=.12,W=(u1-u0-g)/2,Hh=(z1-z0-g)/2;return [rect(u0,z0,u0+W,z0+Hh),rect(u0+W+g,z0,u1,z0+Hh),rect(u0,z0+Hh+g,u0+W,z1),rect(u0+W+g,z0+Hh+g,u1,z1)]}),
+    type:(r,w,h)=>art(r,w,h,(u0,z0,u1,z1)=>{const W=u1-u0,Hh=z1-z0;const o=[rect(u0,z1-Hh*.32,u1,z1)];for(let i=0;i<3;i++){const t=z1-Hh*(.45+i*.17);o.push(rect(u0,t-Hh*.08,u0+W*(i===2?.55:.9),t))}return o}),
+    clock:(r,w,h)=>{const s=Math.min(w,h),cu=(w-s)/2,cz=(h-s)/2,c=[cu+s/2,cz+s/2];return{b:[bx(cu,0,cz,cu+s,.12,cz+s)],dc:[V(.12,pixCircle(c[0],c[1],s*.42)),V(.12,rect(c[0]-.04,c[1]-.04,c[0]+.04,c[1]+s*.3)),V(.12,rect(c[0]-.04,c[1]-.04,c[0]+s*.22,c[1]+.04))]}},
+  }},
+  wallshelf:{kind:'decor',variants:{
+    plants:(r,w,h)=>shelfItems(r,w,['pot','pot','jar','pot']),
+    books:(r,w,h)=>shelfItems(r,w,['books','books','jar','books']),
+    mixed:(r,w,h)=>shelfItems(r,w,['pot','books','jar']),
+  }},
+};
+function frameBoxes(a,b,h){return [bx(a,0,0,b,.3,.18),bx(a,0,.18,a+.18,.15,h),bx(b-.18,0,.18,b,.15,h),bx(a+.18,0,h-.18,b-.18,.15,h)]}
+function windowVariants(){return LIB.window.variants}
+function windowView(r,u0,z0,u1,z1){const k=r.int(0,2);if(k===0)return[];if(k===1){const W=u1-u0;return [V(0,stepTri(u0+W*.3,z0,W*.45,(z1-z0)*.35,3),true),V(0,stepTri(u0+W*.72,z0,W*.35,(z1-z0)*.25,2),true)]}return [V(0,pixCircle(u0+(u1-u0)*.7,z0+(z1-z0)*.72,Math.min(u1-u0,z1-z0)*.12),true)]}
+function art(r,w,h,motif){const pad=r.chance(.6)?.15:.1;const dc=[];const framed=r.chance(.6);if(framed)dc.push(V(.08,rect(pad,pad,w-pad,h-pad)));else dc.push(V(.08,rect(.12,h-.3,.4,h-.08)),V(.08,rect(w-.4,h-.3,w-.12,h-.08)));const m=framed?pad+.15:.25;const sh=motif(m,m,w-m,framed?h-m:h-.4);for(const p of sh)dc.push(V(.08,p));return{b:[bx(0,0,0,w,.08,h)],dc}}
+function shelfItems(r,w,kinds){const B=[bx(.3,0,0,.45,.45,.4),bx(w-.45,0,0,w-.3,.45,.4),bx(0,0,.4,w,.55,.55)];let u=.2;const z=.55;let i=0;while(u<w-.5){const k=kinds[i%kinds.length];i++;
+  if(k==='pot'&&u+.55<=w-.1){B.push(bx(u+.05,.1,z,u+.4,.45,z+.3),bx(u,.05,z+.3,u+.45,.5,z+.6));if(r.chance(.5))B.push(bx(u+.12,.17,z+.6,u+.33,.38,z+.8));u=rd(u+.6)}
+  else if(k==='books'){const n=r.int(2,4);for(let j=0;j<n&&u+.15<=w-.1;j++){const bw=r.pick([.1,.12,.15]);B.push(bx(u,.1,z,u+bw,.45,z+r.pick([.45,.5,.55,.6])));u=rd(u+bw)}u=rd(u+.15)}
+  else if(k==='jar'&&u+.35<=w-.1){B.push(bx(u,.15,z,u+.25,.4,z+.3),bx(u+.02,.17,z+.3,u+.23,.38,z+.36));u=rd(u+.4)}
+  else u=rd(u+.2)}
+  return B}
+
+/* ---------- themes ---------- */
+const THEMES = {
+  b:{name:'Bedroom',wall:[['bed',1,1],['nightstand',1,2],['shelf',0,1]],free:[['seating',0,1,['beanbag','chair']],['plant',0,2],['cat',0,1],['crate',0,2],['floorlamp',0,1]],rug:.85,decor:[['window',1,1],['wallshelf',0,1],['art',1,3]],tops:['lamp','books','mug','plantlet','radio','candle']},
+  s:{name:'Studio',wall:[['desk',1,2],['shelf',1,2,['bookshelf','cubby']],['nightstand',0,1]],free:[['plant',0,3],['crate',1,3],['floorlamp',0,1],['cat',0,1],['seating',0,1,['beanbag','stool']]],rug:.6,decor:[['window',0,1],['wallshelf',0,2],['art',2,4]],tops:['monitor','laptop','lamp','books','mug','plantlet','radio']},
+  n:{name:'Reading nook',wall:[['shelf',1,3,['bookshelf','bookshelf','cubby']],['nightstand',0,1]],free:[['seating',1,2,['armchair','beanbag']],['floorlamp',1,1],['plant',0,3],['cat',0,1],['crate',0,1]],rug:.95,decor:[['window',1,1],['wallshelf',0,1],['art',1,3]],tops:['books','mug','lamp','candle','plantlet']},
+  p:{name:'Plant room',wall:[['shelf',0,1,['cubby']],['nightstand',0,2]],free:[['plant',3,8],['seating',0,1,['stool','beanbag']],['crate',0,1],['cat',0,1]],rug:.5,decor:[['window',1,2],['wallshelf',1,2],['art',0,1]],tops:['plantlet','plantlet','mug','candle']},
+};
+const THEME_KEYS = ['b','s','n','p'];
+const DENS_F = {1:0,2:.5,3:1};
+
+/* ---------- transforms ---------- */
+function tp(o,u,v,z){let x,y;switch(o.rot){case'A':x=o.X+u;y=o.Y+v;break;case'B':x=o.X+v;y=o.Y+u;break;case'C':x=o.X+u;y=o.Y+o.d-v;break;default:x=o.X+o.d-v;y=o.Y+u}return [rd(x),rd(y),rd(z+o.Z0)]}
+function worldDims(w,d,rot){return (rot==='A'||rot==='C')?[w,d]:[d,w]}
+function toWorld(o){
+  o.wb=o.local.b.map(b=>{const p=tp(o,b[0],b[1],b[2]),q=tp(o,b[3],b[4],b[5]);return [Math.min(p[0],q[0]),Math.min(p[1],q[1]),p[2],Math.max(p[0],q[0]),Math.max(p[1],q[1]),q[2]]});
+  o.wd=(o.local.dc||[]).map(dc=>({under:dc.under,pts:dc.pts.map(([a,b])=>dc.pl==='v'?tp(o,a,dc.at,b):tp(o,a,b,dc.at))}));
+  const bb=[1e9,1e9,1e9,-1e9,-1e9,-1e9];
+  const add=(x,y,z)=>{bb[0]=Math.min(bb[0],x);bb[1]=Math.min(bb[1],y);bb[2]=Math.min(bb[2],z);bb[3]=Math.max(bb[3],x);bb[4]=Math.max(bb[4],y);bb[5]=Math.max(bb[5],z)};
+  for(const b of o.wb){add(b[0],b[1],b[2]);add(b[3],b[4],b[5])}
+  for(const d of o.wd)for(const p of d.pts)add(...p);
+  o.bb=bb; o.top=bb[5];
+}
+function normalize(res){if(!res)return null;return Array.isArray(res)?{b:res,dc:[]}:res}
+function heightOf(loc,o){let h=0;for(const b of loc.b)h=Math.max(h,b[5]);return h}
+function tryBuild(o,variant,vs){const fn=LIB[o.cat].variants[variant];const loc=normalize(fn(RNG(vs),o.w,o.d,o.maxH));if(!loc)return null;if(o.kind!=='decor'&&o.kind!=='rug'&&heightOf(loc)>o.maxH+EPS)return null;return loc}
+function assign(o,variant,vs,loc){o.v=variant;o.vs=vs;o.local=loc;toWorld(o)}
+
+/* ---------- generation ---------- */
+function generate(seed,theme,dens,rerolls){
+  seed=seed>>>0;
+  const r=RNG(seed);
+  const spec=THEMES[theme];
+  const df=DENS_F[dens];
+  const count=(lo,hi)=>Math.max(lo,Math.min(hi,lo+Math.round((hi-lo)*df+(r.f()-.5)*.9)));
+  const occ=Array.from({length:N},()=>Array(N).fill(false));
+  const objs=[];
+  const free=(X,Y,wx,wy)=>{if(X<0||Y<0||X+wx>N||Y+wy>N)return false;for(let i=X;i<X+wx;i++)for(let j=Y;j<Y+wy;j++)if(occ[i][j])return false;return true};
+  const mark=(X,Y,wx,wy)=>{for(let i=X;i<X+wx;i++)for(let j=Y;j<Y+wy;j++)occ[i][j]=true};
+  const mk=(cat,extra)=>{const L=LIB[cat];return Object.assign({id:0,cat,kind:L.kind,w:L.fp?L.fp[0]:0,d:L.fp?L.fp[1]:0,Z0:0,maxH:H-.3,rr:0},extra)};
+  const pickVariant=(o,prefer)=>{const names=Object.keys(LIB[o.cat].variants);const order=prefer&&prefer.length?r.shuffle(prefer).concat(r.shuffle(names)):r.shuffle(names);for(const v of order){const vs=r.int(1,2**31-2);const loc=tryBuild(o,v,vs);if(loc){o.v=v;o.vs=vs;o.local=loc;return true}}return false};
+  const push=o=>{o.id=objs.length;toWorld(o);objs.push(o);return o};
+
+  /* room shell */
+  const floorStyle=r.pick(['planks','planks','plain','tiles']);
+  const roomB=[bx(-T,-T,-.6,N,N,-.1),bx(-T,0,-.1,0,N,H),bx(-T,-T,-.1,N,0,H)];
+  if(floorStyle==='plain')roomB.push(bx(0,0,-.1,N,N,0));
+  else if(floorStyle==='planks'){const alongX=r.chance(.5);for(let i=0;i<N;i+=2)roomB.push(alongX?bx(0,i,-.1,N,i+2,0):bx(i,0,-.1,i+2,N,0))}
+  else{for(let i=0;i<N;i+=2.5)for(let j=0;j<N;j+=2.5)roomB.push(bx(i,j,-.1,i+2.5,j+2.5,0))}
+  const room={id:-1,cat:'room',kind:'room',wb:roomB,wd:[],floorStyle};
+  room.bb=[-T,-T,-.6,N,N,H];
+
+  /* wall furniture */
+  const placed={};
+  const placeWall=(cat,prefer,positions)=>{
+    const L=LIB[cat];const o=mk(cat,{});if(!pickVariant(o,prefer))return null;
+    const tries=positions||[];
+    for(let t=0;t<40;t++)tries.push({wall:r.pick(['A','B']),u:r.int(0,N-o.w)});
+    for(const p of tries){const rot=p.wall;const X=rot==='A'?p.u:0,Y=rot==='A'?0:p.u;const [wx,wy]=worldDims(o.w,o.d,rot);if(!free(X,Y,wx,wy))continue;mark(X,Y,wx,wy);Object.assign(o,{X,Y,rot,wall:p.wall,u:p.u});push(o);(placed[cat]=placed[cat]||[]).push(o);return o}
+    return null;
+  };
+  const placeFree=(cat,prefer,near)=>{
+    const o=mk(cat,{});if(!pickVariant(o,prefer))return null;
+    const tall=heightOf(o.local)>2.2;
+    for(let t=0;t<80;t++){const rot=r.pick(['A','B','C','D']);const [wx,wy]=worldDims(o.w,o.d,rot);let X,Y;
+      if(near&&t<30){X=near[0]+r.int(-2,2);Y=near[1]+r.int(-2,2)}else{X=r.int(0,N-wx);Y=r.int(0,N-wy)}
+      if(tall&&Math.min(X,Y)>2)continue;
+      if(!free(X,Y,wx,wy))continue;mark(X,Y,wx,wy);Object.assign(o,{X,Y,rot});return push(o)}
+    return null;
+  };
+
+  for(const [cat,lo,hi,prefer] of spec.wall){const n=count(lo,hi);for(let i=0;i<n;i++){
+    let pos=null;
+    if(cat==='nightstand'&&placed.bed&&placed.bed[0]&&i<2){const b=placed.bed[0];pos=i===0?[{wall:b.wall,u:b.u-1},{wall:b.wall,u:b.u+b.w}]:[{wall:b.wall,u:b.u+b.w},{wall:b.wall,u:b.u-1}]}
+    const o=placeWall(cat,prefer,pos);
+    if(o&&cat==='desk'){ /* chair in front of desk */
+      const c=mk('seating',{});if(pickVariant(c,['chair'])){const rot=o.rot==='A'?'C':'D';const X=o.rot==='A'?o.X+1:o.d,Y=o.rot==='A'?o.d:o.Y+1;if(free(X,Y,2,2)){mark(X,Y,2,2);Object.assign(c,{X,Y,rot});push(c)}}
+    }
+  }}
+
+  /* tabletop items */
+  for(const host of objs.slice()){const L=LIB[host.cat];if(!L.top)continue;
+    let n=host.cat==='desk'?({1:1,2:2,3:3})[dens]:(r.chance(dens===1?.6:.9)?1:0);
+    const cells=[];for(let i=0;i<host.w;i++)for(let j=0;j<host.d;j++)cells.push([i,j]);
+    for(const [ci,cj] of r.shuffle(cells).slice(0,n)){
+      const o=mk('top',{host:host.id,Z0:L.top,maxH:H-.3-L.top,rot:host.rot,w:1,d:1});
+      switch(host.rot){case'A':o.X=host.X+ci;o.Y=host.Y+cj;break;case'C':o.X=host.X+ci;o.Y=host.Y+host.d-cj-1;break;case'B':o.X=host.X+cj;o.Y=host.Y+ci;break;default:o.X=host.X+host.d-cj-1;o.Y=host.Y+ci}
+      if(pickVariant(o,spec.tops))push(o);
+    }
+  }
+
+  /* free floor objects */
+  for(const [cat,lo,hi,prefer] of spec.free){const n=count(lo,hi);for(let i=0;i<n;i++){
+    let near=null;
+    if(cat==='floorlamp'){const s=objs.find(o=>o.cat==='seating'&&o.v!=='chair');if(s)near=[s.X,s.Y]}
+    placeFree(cat,prefer,near)}}
+
+  /* rug */
+  if(r.chance(spec.rug+(dens-2)*.1)){const w=r.int(3,5),d=r.int(3,5);const X=r.int(Math.min(1,N-w),Math.max(1,N-w-1)),Y=r.int(Math.min(1,N-d),Math.max(1,N-d-1));const o=mk('rug',{w,d,X,Y,rot:'A',maxH:1});if(pickVariant(o,null))push(o)}
+
+  /* wall decor */
+  const floorish=()=>objs.filter(o=>o.kind!=='decor'&&o.kind!=='rug');
+  const rowTop=(wall,a,b)=>{let t=0;for(const o of floorish()){const near=wall==='A'?o.bb[1]<1:o.bb[0]<1;if(!near)continue;const lo=wall==='A'?o.bb[0]:o.bb[1],hi=wall==='A'?o.bb[3]:o.bb[4];if(hi>a-.2&&lo<b+.2)t=Math.max(t,o.top)}return t};
+  const decors=[];
+  for(const [cat,lo,hi] of spec.decor){const n=count(lo,hi);for(let i=0;i<n;i++){
+    for(let t=0;t<70;t++){
+      const wall=r.pick(['A','B']);let w,h,zmin;
+      if(cat==='window'){w=r.pick([2,2.5,3]);h=r.pick([2.5,3]);zmin=1.6}
+      else if(cat==='art'){w=rd(r.pick([1.2,1.4,1.6,1.8,2,2.2]));h=rd(r.pick([1.4,1.6,1.8,2,2.2,2.4]));zmin=2}
+      else{w=r.pick([2.5,3]);h=1.6;zmin=2}
+      const u0=rd(Math.round((.7+r.f()*(N-.7-w-.3))*4)/4);
+      if(u0<.7||u0+w>N-.3)continue;
+      const need=Math.max(zmin,rowTop(wall,u0,u0+w)+.3);
+      const zmax=H-.35-h;if(need>zmax)continue;
+      const z0=rd(Math.min(zmax,need+Math.round(r.f()*(zmax-need)*4)/4*(cat==='window'?.5:1)));
+      if(decors.some(dd=>dd.wall===wall&&u0<dd.u0+dd.w+.3&&dd.u0<u0+w+.3&&z0<dd.Z0+dd.d+.3&&dd.Z0<z0+h+.3))continue;
+      const o=mk(cat,{w,d:h,wall,u0,Z0:z0,rot:wall,X:wall==='A'?u0:0,Y:wall==='A'?0:u0,maxH:h});
+      if(!pickVariant(o,null))break;
+      push(o);decors.push(o);break;
+    }
+  }}
+
+  /* reroll height limits for anything under decor */
+  for(const o of floorish()){
+    let lim=H-.3;
+    for(const dd of decors){const near=dd.wall==='A'?o.bb[1]<1:o.bb[0]<1;if(!near)continue;const lo=dd.wall==='A'?o.bb[0]:o.bb[1],hi=dd.wall==='A'?o.bb[3]:o.bb[4];if(hi>dd.u0-.2&&lo<dd.u0+dd.w+.2)lim=Math.min(lim,dd.Z0-.3)}
+    o.maxH=rd(lim-o.Z0);
+  }
+
+  const scene={seed,theme,dens,room,objs};
+  if(rerolls)for(const [id,n] of Object.entries(rerolls))for(let k=1;k<=n;k++)rerollObj(scene,+id,k);
+  return scene;
+}
+
+function rerollObj(scene,id,k){
+  const o=scene.objs[id];if(!o)return false;
+  const r=RNG(hash(scene.seed,id,k,7));
+  const names=Object.keys(LIB[o.cat].variants).filter(v=>v!==o.v);
+  for(const v of r.shuffle(names)){const vs=r.int(1,2**31-2);const loc=tryBuild(o,v,vs);if(loc){assign(o,v,vs,loc);o.rr=k;invalidate(scene);return true}}
+  const vs=r.int(1,2**31-2);const loc=tryBuild(o,o.v,vs);if(loc)assign(o,o.v,vs,loc);o.rr=k;invalidate(scene);return true;
+}
+
+/* ---------- views ---------- */
+const VIEW_KEYS=['i','o','t'];
+function makeView(k){
+  if(k!=='o'&&k!=='t')return{k:'i',cam:[1e4,1e4,1e4],proj:(x,y,z)=>[x-y,(x+y)/2-z]};
+  const c=k==='o'?[N*.55,N+15,9.5]:[N*.5+19,N*.5+15.5,11];
+  let fx,fy;if(k==='o'){fx=0;fy=-1}else{fx=N*.38-c[0];fy=N*.38-c[1];const l=Math.hypot(fx,fy);fx/=l;fy/=l}
+  const rx=-fy,ry=fx; /* mirrored right vector so all views share the iso handedness */
+  return{k,cam:c,proj:(x,y,z)=>{const dx=x-c[0],dy=y-c[1],zc=dx*fx+dy*fy;return[(dx*rx+dy*ry)/zc,-(z-c[2])/zc]}};
+}
+function corners(b){const o=[];for(const x of [b[0],b[3]])for(const y of [b[1],b[4]])for(const z of [b[2],b[5]])o.push([x,y,z]);return o}
+
+/* ---------- depth sorting ---------- */
+function scr(bb,view){let a=1e9,b=-1e9,c=1e9,d=-1e9;for(const p of corners(bb)){const q=view.proj(...p);a=Math.min(a,q[0]);b=Math.max(b,q[0]);c=Math.min(c,q[1]);d=Math.max(d,q[1])}return[a,b,c,d]}
+function behind(a,b,cam){for(let i=0;i<3;i++){if(a[i+3]<=b[i]+EPS&&cam[i]>=b[i]-EPS)return true;if(b[i+3]<=a[i]+EPS&&cam[i]<=b[i+3]+EPS)return true}return false}
+function topo(items,bbOf,view){
+  const cam=view.cam;
+  const n=items.length,S=items.map(i=>scr(bbOf(i),view)),B=items.map(bbOf);const preds=Array.from({length:n},()=>[]);
+  for(let i=0;i<n;i++)for(let j=i+1;j<n;j++){const a=S[i],b=S[j];if(a[0]>=b[1]-EPS||b[0]>=a[1]-EPS||a[2]>=b[3]-EPS||b[2]>=a[3]-EPS)continue;
+    const ij=behind(B[i],B[j],cam),ji=behind(B[j],B[i],cam);
+    if(ij&&!ji)preds[j].push(i);else if(ji&&!ij)preds[i].push(j);
+    else if(ij&&ji){if(key(i)<key(j))preds[j].push(i);else preds[i].push(j)}}
+  function key(i){const b=B[i];const dx=(b[0]+b[3])/2-cam[0],dy=(b[1]+b[4])/2-cam[1],dz=(b[2]+b[5])/2-cam[2];return -(dx*dx+dy*dy+dz*dz)}
+  const idx=[...Array(n).keys()].sort((a,b)=>key(a)-key(b));
+  const state=new Uint8Array(n),out=[];
+  const visit=i=>{if(state[i])return;state[i]=1;for(const p of preds[i])visit(p);out.push(items[i])};
+  for(const i of idx)visit(i);
+  return out;
+}
+function drawOrder(scene,vk){
+  vk=vk||'i';scene._ord=scene._ord||{};if(scene._ord[vk])return scene._ord[vk];
+  const view=makeView(vk);
+  for(const o of [scene.room,...scene.objs]){o._sb=o._sb||{};o._sb[vk]=topo(o.wb,b=>b,view)}
+  const rugs=scene.objs.filter(o=>o.kind==='rug');
+  const rest=scene.objs.filter(o=>o.kind!=='rug');
+  return scene._ord[vk]=[scene.room,...rugs,...topo(rest,o=>o.bb,view)];
+}
+function invalidate(scene){scene._ord={};for(const o of [scene.room,...scene.objs])o._sb={}}
+
+/* ---------- seed codes ---------- */
+function encode(scene,vk){let c=`${scene.theme}${scene.dens}${vk&&vk!=='i'?vk:''}-${scene.seed}`;const rr=scene.objs.filter(o=>o.rr>0).map(o=>`${o.id}.${o.rr}`);if(rr.length)c+='~'+rr.join(',');return c}
+function decode(str){str=String(str).trim().toLowerCase();let m=str.match(/^([bsnp])([123])([iot])?-(\d{1,10})(?:~([\d.,]+))?$/);if(m){const rr={};if(m[5])for(const p of m[5].split(',')){const [a,b]=p.split('.').map(Number);if(Number.isFinite(a)&&b>0)rr[a]=b}return{theme:m[1],dens:+m[2],view:m[3]||'i',seed:(+m[4])>>>0,rerolls:rr}}m=str.match(/^\d{1,10}$/);if(m)return{seed:(+str)>>>0};return null}
+function themeForRandom(seed){return THEME_KEYS[hash(seed,99)%4]}
+
+/* ---------- validation (used by tests) ---------- */
+function overlap3(a,b){return a[0]<b[3]-EPS&&b[0]<a[3]-EPS&&a[1]<b[4]-EPS&&b[1]<a[4]-EPS&&a[2]<b[5]-EPS&&b[2]<a[5]-EPS}
+function touching(a,b){const ov=(i)=>a[i]<b[i+3]-EPS&&b[i]<a[i+3]-EPS;const tc=(i)=>Math.abs(a[i+3]-b[i])<EPS||Math.abs(b[i+3]-a[i])<EPS;return (tc(0)&&ov(1)&&ov(2))||(tc(1)&&ov(0)&&ov(2))||(tc(2)&&ov(0)&&ov(1))}
+function validate(scene){
+  const errs=[];const objs=scene.objs;
+  for(const o of objs){
+    const tag=`#${o.id} ${o.cat}/${o.v}`;
+    for(const b of o.wb){if(b[3]-b[0]<=EPS||b[4]-b[1]<=EPS||b[5]-b[2]<=EPS)errs.push(tag+' degenerate box');if(b[0]<-EPS||b[1]<-EPS||b[3]>N+EPS||b[4]>N+EPS||b[2]<-EPS||b[5]>H+EPS)errs.push(tag+' outside room '+b)}
+    for(const d of o.wd)for(const p of d.pts)if(p[0]<-EPS||p[1]<-EPS||p[0]>N+EPS||p[1]>N+EPS||p[2]>H+EPS)errs.push(tag+' decal outside');
+    for(let i=0;i<o.wb.length;i++)for(let j=i+1;j<o.wb.length;j++)if(overlap3(o.wb[i],o.wb[j]))errs.push(tag+` self-intersect ${i}/${j}`);
+    if(o.wb.length){
+      const base=o.wb.map(b=>o.kind==='decor'?(o.wall==='A'?Math.abs(b[1])<EPS:Math.abs(b[0])<EPS):Math.abs(b[2]-o.Z0)<EPS);
+      if(!base.some(x=>x))errs.push(tag+' not grounded');
+      const seen=base.slice();let ch=true;while(ch){ch=false;for(let i=0;i<o.wb.length;i++)if(!seen[i])for(let j=0;j<o.wb.length;j++)if(seen[j]&&touching(o.wb[i],o.wb[j])){seen[i]=true;ch=true;break}}
+      seen.forEach((s,i)=>{if(!s)errs.push(tag+` floating box ${i}`)});
+    }
+    if(o.kind==='top'){const h=objs[o.host];if(!h||Math.abs(o.Z0-h.top)>EPS||o.bb[0]<h.bb[0]-EPS||o.bb[3]>h.bb[3]+EPS||o.bb[1]<h.bb[1]-EPS||o.bb[4]>h.bb[4]+EPS)errs.push(tag+' bad host support')}
+    if(o.kind==='decor'){const touchesWall=o.wb.some(b=>o.wall==='A'?Math.abs(b[1])<EPS:Math.abs(b[0])<EPS);if(!touchesWall)errs.push(tag+' decor off wall')}
+  }
+  const solid=objs.filter(o=>o.kind!=='rug');
+  for(let i=0;i<solid.length;i++)for(let j=i+1;j<solid.length;j++){const A=solid[i],B=solid[j];if(!overlap3(A.bb,B.bb))continue;for(const a of A.wb)for(const b of B.wb)if(overlap3(a,b)){errs.push(`#${A.id} ${A.cat} intersects #${B.id} ${B.cat}`);break}}
+  return errs;
+}
+</script>
+
+<script>
+/* ================= RENDERER + UI ================= */
+function fitFor(S,view){const pts=corners([-T,-T,-.6,N,N,H]).map(p=>view.proj(...p));const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);const x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);const m=S*.06;const a=Math.min((S-2*m)/(x1-x0),(S-2*m)/(y1-y0));return{a,ox:(S-(x1-x0)*a)/2-x0*a,oy:(S-(y1-y0)*a)/2-y0*a}}
+function faces(b,c){const [x0,y0,z0,x1,y1,z1]=b;const F=[];
+  if(c[2]>z1+EPS)F.push([[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]]);
+  if(c[2]<z0-EPS)F.push([[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0]]);
+  if(c[0]>x1+EPS)F.push([[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[x1,y0,z1]]);
+  if(c[0]<x0-EPS)F.push([[x0,y0,z0],[x0,y1,z0],[x0,y1,z1],[x0,y0,z1]]);
+  if(c[1]>y1+EPS)F.push([[x0,y1,z0],[x1,y1,z0],[x1,y1,z1],[x0,y1,z1]]);
+  if(c[1]<y0-EPS)F.push([[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1]]);
+  return F}
+function render(ctx,scene,S,mode,vk){
+  vk=vk||'i';const view=makeView(vk);const order=drawOrder(scene,vk);
+  const f=fitFor(S,view);const pr=p=>{const q=view.proj(p[0],p[1],p[2]);return [f.ox+q[0]*f.a,f.oy+q[1]*f.a]};
+  const path=poly=>{const q=poly.map(pr);ctx.moveTo(q[0][0],q[0][1]);for(let i=1;i<q.length;i++)ctx.lineTo(q[i][0],q[i][1]);ctx.closePath()};
+  ctx.save();ctx.setTransform(1,0,0,1,0,0);
+  ctx.fillStyle=mode==='id'?'#000':'#fff';ctx.fillRect(0,0,S,S);
+  ctx.lineJoin='round';ctx.lineCap='round';
+  const lwO=S*.0046,lwI=S*.0021;
+  for(const o of order){
+    const polys=[];for(const b of o._sb[vk])for(const fc of faces(b,view.cam))polys.push(fc);
+    if(mode==='id'){if(o.id<0)continue;ctx.fillStyle=idColor(o.id);for(const d of o.wd){ctx.beginPath();path(d.pts);ctx.fill()}for(const p of polys){ctx.beginPath();path(p);ctx.fill()}continue}
+    ctx.strokeStyle='#000';
+    ctx.beginPath();for(const p of polys)path(p);for(const d of o.wd)path(d.pts);ctx.lineWidth=lwO;ctx.stroke();
+    ctx.lineWidth=lwI;ctx.fillStyle='#fff';
+    const dec=u=>{for(const d of o.wd)if(!!d.under===u){ctx.beginPath();path(d.pts);ctx.fill();ctx.stroke()}};
+    dec(true);
+    for(const p of polys){ctx.beginPath();path(p);ctx.fill();ctx.stroke()}
+    dec(false);
+  }
+  ctx.restore();
+}
+function idColor(id){const n=id+1;return `rgb(${(n*53)%256},${(n*97+40)%256},${(n*29+90)%256})`}
+function idFromRGB(r,g,b,scene){for(const o of scene.objs){const n=o.id+1;if((n*53)%256===r&&(n*97+40)%256===g&&(n*29+90)%256===b)return o.id}return -1}
+
+/* ---- state ---- */
+const $=s=>document.querySelector(s);
+const state={view:'i',themeSel:'r',dens:2,seed:0,rerolls:{},scene:null,hover:-1};
+const view=$('#view'),hov=$('#hover'),frame=$('#frame');
+const idc=document.createElement('canvas');let idData=null,viewS=0;
+
+function build(){
+  const theme=state.themeOverride||(state.themeSel==='r'?themeForRandom(state.seed):state.themeSel);
+  state.scene=generate(state.seed,theme,state.dens,state.rerolls);
+  $('#seed').value=encode(state.scene,state.view);
+  draw();
+}
+function draw(){
+  const box=$('#stage').getBoundingClientRect();
+  const css=Math.max(240,Math.floor(Math.min(box.width,box.height||box.width)));
+  frame.style.width=frame.style.height=css+'px';
+  const dpr=Math.min(2,window.devicePixelRatio||1);const S=Math.round(css*dpr);viewS=S;
+  for(const c of [view,hov,idc]){c.width=S;c.height=S}
+  render(view.getContext('2d'),state.scene,S,'line',state.view);
+  const ic=idc.getContext('2d',{willReadFrequently:true});render(ic,state.scene,S,'id',state.view);idData=ic.getImageData(0,0,S,S).data;
+  state.hover=-1;paintHover();
+}
+function pick(ev){const r=view.getBoundingClientRect();const x=Math.floor((ev.clientX-r.left)/r.width*viewS),y=Math.floor((ev.clientY-r.top)/r.height*viewS);if(!idData||x<0||y<0||x>=viewS||y>=viewS)return -1;const i=(y*viewS+x)*4;return idFromRGB(idData[i],idData[i+1],idData[i+2],state.scene)}
+function paintHover(){const ctx=hov.getContext('2d');ctx.clearRect(0,0,viewS,viewS);frame.classList.toggle('pick',state.hover>=0);if(state.hover<0)return;const img=ctx.createImageData(viewS,viewS);const d=img.data;const n=state.hover+1;const R=(n*53)%256,G=(n*97+40)%256,B=(n*29+90)%256;for(let i=0;i<d.length;i+=4)if(idData[i]===R&&idData[i+1]===G&&idData[i+2]===B){d[i]=242;d[i+1]=185;d[i+2]=80;d[i+3]=70}ctx.putImageData(img,0,0)}
+
+view.addEventListener('mousemove',e=>{const id=pick(e);if(id!==state.hover){state.hover=id;paintHover()}});
+view.addEventListener('mouseleave',()=>{state.hover=-1;paintHover()});
+view.addEventListener('click',e=>{const id=pick(e);if(id<0)return;state.rerolls[id]=(state.rerolls[id]||0)+1;rerollObj(state.scene,id,state.rerolls[id]);$('#seed').value=encode(state.scene,state.view);draw();state.hover=id;paintHover()});
+
+function newSeed(){const a=new Uint32Array(1);crypto.getRandomValues(a);return 1+(a[0]%999999)}
+$('#new').onclick=()=>{state.seed=newSeed();state.rerolls={};state.themeOverride=null;build()};
+document.querySelectorAll('#theme button').forEach(b=>b.onclick=()=>{state.themeSel=b.dataset.t;state.themeOverride=null;state.rerolls={};document.querySelectorAll('#theme button').forEach(x=>x.setAttribute('aria-pressed',x===b));build()});
+document.querySelectorAll('#viewsel button').forEach(b=>b.onclick=()=>{setView(b.dataset.v);$('#seed').value=encode(state.scene,state.view);draw()});
+function setView(v){state.view=v;document.querySelectorAll('#viewsel button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.v===v))}
+const ticks=[...document.querySelectorAll('#ticks span')];
+$('#density').oninput=e=>{state.dens=+e.target.value;ticks.forEach((t,i)=>t.classList.toggle('on',i===state.dens-1));state.rerolls={};build()};
+function loadSeed(){const d=decode($('#seed').value);if(!d){toast('Invalid seed');$('#seed').value=encode(state.scene,state.view);return}
+  state.seed=d.seed;state.rerolls=d.rerolls||{};
+  if(d.dens){state.dens=d.dens;$('#density').value=d.dens;ticks.forEach((t,i)=>t.classList.toggle('on',i===d.dens-1))}
+  if(d.view)setView(d.view);
+  state.themeOverride=d.theme||null;build()}
+$('#load').onclick=loadSeed;$('#seed').addEventListener('keydown',e=>{if(e.key==='Enter')loadSeed()});
+
+function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(toast._t);toast._t=setTimeout(()=>t.classList.remove('show'),1800)}
+function exportCanvas(){const c=document.createElement('canvas');c.width=c.height=3000;render(c.getContext('2d'),state.scene,3000,'line',state.view);return c}
+$('#save').onclick=async()=>{
+  const c=exportCanvas();const blob=await new Promise(res=>c.toBlob(res,'image/png'));const name=`iso-room-${encode(state.scene,state.view).replace(/[~,.]/g,'_')}.png`;
+  let dl=null;try{dl=window.claude&&window.claude.use?await Promise.race([window.claude.use('downloads'),new Promise(r=>setTimeout(()=>r(null),1500))]):null}catch(e){dl=null}
+  if(dl){try{await dl.save({filename:name,data:blob});toast('Saved')}catch(e){if(e&&e.code!=='declined')toast('Save unavailable')}return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+};
+let rz;window.addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(draw,120)});
+state.seed=newSeed();build();
+</script>
+</body>
+</html>
