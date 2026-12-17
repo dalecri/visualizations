@@ -1,11 +1,13 @@
 # Visualizations
 
-Eleven visual generators and scenes in one repo, each in its own folder exactly as published:
+Thirteen visual generators and scenes: eleven in this repo, each in its own folder exactly as published, plus two guests linking out (Impasto Paint Lab and Iso Pattern Forge, moved here from Tools on 2026-12-16):
 
 `heycristobal.com/visualizations/<folder>/`
 
 | Project | Open | About |
 |---|---|---|
+| Impasto Paint Lab | [tools/impasto-paint-lab/](https://heycristobal.com/tools/impasto-paint-lab/) | Guest from the tools repo: paint-texture swatch lab with copyable CSS. |
+| Iso Pattern Forge | [procreate-generator/](https://dalecri.github.io/procreate-generator/) | Guest in its own repo: 27 seeded modes of geometric line art to colour. |
 | Isocube Generator | [isometric-cube-wallpaper-generator/](isometric-cube-wallpaper-generator/) | Generative isometric cube wallpapers. |
 | Pixel Twilight Lantern | [pixel-night-lamp/](pixel-night-lamp/) | A pixel twilight lantern scene. |
 | 3D Aesthetic Showcase | [3d-aesthetic-renders/](3d-aesthetic-renders/) | A showcase of 3D aesthetic renders. |
