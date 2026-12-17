@@ -1,5 +1,8 @@
 # Visualizations
 
+> **Consolidated 2026-12-16:** this gallery merged into the vault [Interactive & Visual](https://heycristobal.com/vault/interactive-visual/) page, which already held all 13 cards. The root index now redirects there; project folders and URLs in this repo are unchanged. The old gallery is preserved at [archive/gallery.html](archive/gallery.html).
+
+
 Thirteen visual generators and scenes: eleven in this repo, each in its own folder exactly as published, plus two guests linking out (Impasto Paint Lab and Iso Pattern Forge, moved here from Tools on 2026-12-16):
 
 `heycristobal.com/visualizations/<folder>/`
